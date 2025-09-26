@@ -46,8 +46,9 @@ search_engine: Optional[SimilaritySearchEngine] = None
 upload_dir = Path(settings.upload_dir)
 upload_dir.mkdir(exist_ok=True)
 
-# Mount static files for serving uploaded images and web UI
+# Mount static files for serving uploaded images, dataset images, and web UI
 app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
+app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
@@ -198,8 +199,18 @@ async def search_similar(
         
         # Add static URLs to results
         for result in results:
-            filename = Path(result['image_path']).name
-            result['static_url'] = f"/uploads/{filename}"
+            image_path = Path(result['image_path'])
+            if 'uploads' in str(image_path):
+                # Image is in uploads directory
+                result['static_url'] = f"/uploads/{image_path.name}"
+            elif 'dataset' in str(image_path):
+                # Image is in dataset directory - preserve the subdirectory structure
+                # e.g., dataset/real/123.jpg -> /dataset/real/123.jpg
+                rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
+                result['static_url'] = f"/{rel_path}"
+            else:
+                # Fallback: try to determine from the full path
+                result['static_url'] = f"/uploads/{image_path.name}"
         
         return {
             "query_file": file.filename,
@@ -239,11 +250,19 @@ async def search_by_path(
             min_score=min_score
         )
         
-        # Add static URLs to results if they're in the upload directory
+        # Add static URLs to results
         for result in results:
-            if upload_dir.name in result['image_path']:
-                filename = Path(result['image_path']).name
-                result['static_url'] = f"/uploads/{filename}"
+            image_path = Path(result['image_path'])
+            if 'uploads' in str(image_path):
+                # Image is in uploads directory
+                result['static_url'] = f"/uploads/{image_path.name}"
+            elif 'dataset' in str(image_path):
+                # Image is in dataset directory - preserve the subdirectory structure
+                rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
+                result['static_url'] = f"/{rel_path}"
+            else:
+                # Fallback: try to determine from the full path
+                result['static_url'] = f"/uploads/{image_path.name}"
         
         return {
             "query_path": image_path,
@@ -323,9 +342,17 @@ async def find_duplicates(
         # Add static URLs to results
         for group in duplicates:
             for item in group:
-                if upload_dir.name in item['image_path']:
-                    filename = Path(item['image_path']).name
-                    item['static_url'] = f"/uploads/{filename}"
+                image_path = Path(item['image_path'])
+                if 'uploads' in str(image_path):
+                    # Image is in uploads directory
+                    item['static_url'] = f"/uploads/{image_path.name}"
+                elif 'dataset' in str(image_path):
+                    # Image is in dataset directory - preserve the subdirectory structure
+                    rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
+                    item['static_url'] = f"/{rel_path}"
+                else:
+                    # Fallback: try to determine from the full path
+                    item['static_url'] = f"/uploads/{image_path.name}"
         
         return {
             "threshold": threshold,
