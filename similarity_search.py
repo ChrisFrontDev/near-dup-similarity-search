@@ -53,7 +53,7 @@ class EnhancedSimilaritySearchEngine:
                 device=device,
                 enable_dinov2='dinov2' in (self.config.ensemble_models or ['dinov2', 'clip']),
                 enable_clip='clip' in (self.config.ensemble_models or ['dinov2', 'clip']),
-                enable_resnet='resnet' in (self.config.ensemble_models or []),
+                # ResNet removed from ensemble
                 feature_fusion=self.config.feature_fusion
             )
         else:

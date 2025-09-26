@@ -124,7 +124,7 @@ def main():
     parser.add_argument("--no-duplicates-check", action="store_true",
                        help="Skip duplicate checking for faster processing")
     parser.add_argument("--ensemble-models", nargs="+", default=["dinov2", "clip"],
-                       choices=["dinov2", "clip", "resnet"],
+                       choices=["dinov2", "clip"],
                        help="Models to use in ensemble")
     
     args = parser.parse_args()

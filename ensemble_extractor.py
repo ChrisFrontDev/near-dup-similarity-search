@@ -1,6 +1,6 @@
 """
 Enhanced multi-model ensemble feature extractor for improved similarity search quality.
-Combines DINOv2, CLIP, and ResNet features with advanced fusion techniques.
+Combines DINOv2 and CLIP features with advanced fusion techniques.
 """
 
 import logging
@@ -10,12 +10,12 @@ import torch.nn.functional as F
 from pathlib import Path
 from typing import Union, List, Dict, Tuple, Optional
 from PIL import Image
-import torchvision.transforms as transforms
-from torchvision import models
+# torchvision.transforms removed - was only needed for ResNet preprocessing
+# torchvision no longer needed after removing ResNet
 
 # Model imports
 from transformers import AutoImageProcessor, AutoModel, CLIPProcessor, CLIPVisionModel
-import timm
+# timm no longer needed after removing ResNet
 
 from config import settings
 
@@ -30,8 +30,7 @@ class EnsembleFeatureExtractor:
     def __init__(self, 
                  device: str = settings.device,
                  enable_dinov2: bool = True,
-                 enable_clip: bool = True, 
-                 enable_resnet: bool = True,
+                 enable_clip: bool = True,
                  feature_fusion: str = "weighted_concat"):
         """
         Initialize the ensemble feature extractor.
@@ -39,8 +38,7 @@ class EnsembleFeatureExtractor:
         Args:
             device: Device to run models on ('cuda' or 'cpu')
             enable_dinov2: Whether to include DINOv2 features
-            enable_clip: Whether to include CLIP features  
-            enable_resnet: Whether to include ResNet features
+            enable_clip: Whether to include CLIP features
             feature_fusion: Method for combining features ('concat', 'weighted_concat', 'attention')
         """
         self.device = torch.device(device)
@@ -67,20 +65,7 @@ class EnsembleFeatureExtractor:
             self.models['clip'].eval()
             self.feature_dims['clip'] = 768  # CLIP ViT-Base produces 768D features
             
-        # Initialize ResNet (via timm for better performance)
-        if enable_resnet:
-            logger.info("Loading ResNet model...")
-            self.models['resnet'] = timm.create_model('resnet50', pretrained=True, num_classes=0).to(self.device)
-            self.models['resnet'].eval()
-            self.feature_dims['resnet'] = 2048
-            
-            # ResNet preprocessing
-            self.processors['resnet'] = transforms.Compose([
-                transforms.Resize(256),
-                transforms.CenterCrop(224),
-                transforms.ToTensor(),
-                transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-            ])
+        # ResNet removed - using only DINOv2 and CLIP for ensemble
         
         # Calculate total feature dimension
         self.total_feature_dim = sum(self.feature_dims.values())
@@ -89,9 +74,8 @@ class EnsembleFeatureExtractor:
         # Initialize fusion weights (learnable or fixed)
         if feature_fusion == "weighted_concat":
             self.fusion_weights = {
-                'dinov2': 0.4,  # Strong semantic features
-                'clip': 0.35,   # Good for objects and scenes  
-                'resnet': 0.25  # Low-level visual features
+                'dinov2': 0.6,  # Strong semantic features
+                'clip': 0.4,    # Good for objects and scenes
             }
         
         logger.info("Ensemble feature extractor initialized successfully")
@@ -119,15 +103,7 @@ class EnsembleFeatureExtractor:
         
         return features
 
-    def _extract_resnet_features(self, image: Image.Image) -> np.ndarray:
-        """Extract ResNet features from image."""
-        # Convert PIL to tensor
-        tensor = self.processors['resnet'](image).unsqueeze(0).to(self.device)
-        
-        with torch.no_grad():
-            features = self.models['resnet'](tensor).squeeze().cpu().numpy()
-        
-        return features
+    # ResNet feature extraction method removed
 
     def _fuse_features(self, feature_dict: Dict[str, np.ndarray]) -> np.ndarray:
         """
@@ -136,7 +112,7 @@ class EnsembleFeatureExtractor:
         if self.feature_fusion == "concat":
             # Simple concatenation
             features = []
-            for model_name in ['dinov2', 'clip', 'resnet']:
+            for model_name in ['dinov2', 'clip']:
                 if model_name in feature_dict:
                     features.append(feature_dict[model_name])
             return np.concatenate(features)
@@ -144,7 +120,7 @@ class EnsembleFeatureExtractor:
         elif self.feature_fusion == "weighted_concat":
             # Weighted concatenation with L2 normalization
             features = []
-            for model_name in ['dinov2', 'clip', 'resnet']:
+            for model_name in ['dinov2', 'clip']:
                 if model_name in feature_dict:
                     feat = feature_dict[model_name]
                     # L2 normalize individual features
@@ -192,8 +168,7 @@ class EnsembleFeatureExtractor:
         if 'clip' in self.models:
             feature_dict['clip'] = self._extract_clip_features(img)
             
-        if 'resnet' in self.models:
-            feature_dict['resnet'] = self._extract_resnet_features(img)
+        # ResNet removed from ensemble
         
         # Fuse features
         fused_features = self._fuse_features(feature_dict)
@@ -320,7 +295,7 @@ if __name__ == "__main__":
         device='cpu',  # Use CPU for testing
         enable_dinov2=True,
         enable_clip=True,
-        enable_resnet=False  # Disable ResNet for faster testing
+        # ResNet removed from ensemble
     )
     
     print("Model info:", extractor.get_model_info())

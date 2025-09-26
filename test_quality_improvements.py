@@ -38,7 +38,7 @@ def main():
         device='cpu',
         enable_dinov2=True,
         enable_clip=True,
-        enable_resnet=False
+        # ResNet removed from ensemble
     )
     metrics = AdvancedSimilarityMetrics()
     
