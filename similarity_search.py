@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass, field
 
 from ensemble_extractor import EnsembleFeatureExtractor, AdvancedSimilarityMetrics, CategoryAwareSearch
+from model_factory import ConfigurableFeatureExtractor, create_feature_extractor_for_index
 from elasticsearch_utils import ElasticsearchVectorStore
 from config import settings
 
@@ -25,6 +26,9 @@ class SearchConfig:
     enable_reranking: bool = True
     feature_fusion: str = "weighted_concat"
     min_quality_score: float = 0.1
+    # New fields for configurable models
+    use_configurable_models: bool = False  # Use new model factory
+    model_configs: List[str] = field(default_factory=list)  # e.g., ['dinov2-large', 'clip-base']
 
 class EnhancedSimilaritySearchEngine:
     """
@@ -47,8 +51,23 @@ class EnhancedSimilaritySearchEngine:
         logger.info("Initializing Enhanced Similarity Search Engine")
         
         # Initialize feature extractor based on configuration
-        if self.config.use_ensemble:
-            logger.info("Using ensemble feature extractor")
+        if self.config.use_configurable_models:
+            logger.info("Using configurable model factory")
+            # Use specific model configs if provided
+            if self.config.model_configs:
+                self.feature_extractor = ConfigurableFeatureExtractor(
+                    model_configs=self.config.model_configs,
+                    device=device,
+                    feature_fusion=self.config.feature_fusion
+                )
+            else:
+                # Auto-detect based on index name
+                self.feature_extractor = create_feature_extractor_for_index(
+                    index_name=es_index,
+                    device=device
+                )
+        elif self.config.use_ensemble:
+            logger.info("Using legacy ensemble feature extractor")
             self.feature_extractor = EnsembleFeatureExtractor(
                 device=device,
                 enable_dinov2='dinov2' in (self.config.ensemble_models or ['dinov2', 'clip']),

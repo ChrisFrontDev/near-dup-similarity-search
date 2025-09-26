@@ -62,10 +62,10 @@ async def startup_event():
         index_manager = IndexManager()
         logger.info("Index manager initialized successfully")
         
-        # Configure enhanced search
+        # Configure enhanced search with new configurable models
         config = SearchConfig(
-            use_ensemble=True,
-            ensemble_models=['dinov2', 'clip'],
+            use_configurable_models=True,  # Enable new model factory (auto-detects based on index)
+            use_ensemble=False,  # Disable legacy ensemble
             similarity_metric='weighted',
             enable_category_boost=True,
             enable_reranking=True,
@@ -396,10 +396,10 @@ async def switch_index(index_name: str = Form(...)):
         if not index_manager.switch_to_index(index_name):
             raise HTTPException(status_code=400, detail=f"Failed to switch to index: {index_name}")
         
-        # Reinitialize the search engine with new index
+        # Reinitialize the search engine with new index using configurable models
         config = SearchConfig(
-            use_ensemble=True,
-            ensemble_models=['dinov2', 'clip'],
+            use_configurable_models=True,  # Enable new model factory
+            use_ensemble=False,  # Disable legacy ensemble
             similarity_metric='weighted',
             enable_category_boost=True,
             enable_reranking=True,

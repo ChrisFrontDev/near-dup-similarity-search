@@ -1,0 +1,368 @@
+"""
+Model Factory for creating different vision models based on configuration.
+Supports DINOv2 variants, SigLIP, EVA-02, and CLIP models.
+"""
+
+import logging
+from dataclasses import dataclass
+from typing import Dict, Any, Optional, List
+from pathlib import Path
+
+import torch
+import numpy as np
+from PIL import Image
+from transformers import AutoImageProcessor, AutoModel, CLIPProcessor, CLIPVisionModel
+
+logger = logging.getLogger(__name__)
+
+@dataclass
+class ModelConfig:
+    """Configuration for a specific vision model."""
+    model_name: str
+    model_type: str  # 'dinov2', 'clip', 'siglip', 'eva02'
+    feature_dim: int
+    description: str = ""
+
+# Available model configurations
+AVAILABLE_MODELS = {
+    'dinov2-small': ModelConfig(
+        model_name='facebook/dinov2-small',
+        model_type='dinov2',
+        feature_dim=384,
+        description='DINOv2 Small - Fastest'
+    ),
+    'dinov2-base': ModelConfig(
+        model_name='facebook/dinov2-base', 
+        model_type='dinov2',
+        feature_dim=768,
+        description='DINOv2 Base - Balanced'
+    ),
+    'dinov2-large': ModelConfig(
+        model_name='facebook/dinov2-large',
+        model_type='dinov2', 
+        feature_dim=1024,
+        description='DINOv2 Large - Better quality'
+    ),
+    'dinov2-giant': ModelConfig(
+        model_name='facebook/dinov2-giant',
+        model_type='dinov2',
+        feature_dim=1536,
+        description='DINOv2 Giant - Maximum quality'
+    ),
+    'clip-base': ModelConfig(
+        model_name='openai/clip-vit-base-patch32',
+        model_type='clip',
+        feature_dim=768,
+        description='CLIP Base - Good general purpose'
+    ),
+    'clip-large': ModelConfig(
+        model_name='openai/clip-vit-large-patch14',
+        model_type='clip',
+        feature_dim=768,
+        description='CLIP Large - Better quality'
+    ),
+    'siglip-base': ModelConfig(
+        model_name='google/siglip-base-patch16-512',
+        model_type='siglip',
+        feature_dim=768,
+        description='SigLIP Base - Better than CLIP for similarity'
+    ),
+    'siglip-so400m': ModelConfig(
+        model_name='google/siglip-so400m-patch14-384',
+        model_type='siglip',
+        feature_dim=1152,
+        description='SigLIP SO400M - Excellent for fine-grained similarity'
+    ),
+    'eva02-large': ModelConfig(
+        model_name='timm/eva02_large_patch14_448.mim_m38m_ft_in22k_in1k',
+        model_type='eva02',
+        feature_dim=1024,
+        description='EVA-02 Large - State-of-the-art Vision Transformer'
+    )
+}
+
+class ConfigurableFeatureExtractor:
+    """
+    Configurable feature extractor that can use different models
+    based on the specified configuration.
+    """
+    
+    def __init__(self, model_configs: List[str], device: str = 'cpu', feature_fusion: str = 'weighted_concat'):
+        """
+        Initialize with configurable models.
+        
+        Args:
+            model_configs: List of model config keys (e.g., ['dinov2-large', 'clip-base'])
+            device: Device to run models on
+            feature_fusion: Method for combining features
+        """
+        self.device = torch.device(device)
+        self.feature_fusion = feature_fusion
+        self.models = {}
+        self.processors = {}
+        self.model_configs = {}
+        
+        logger.info(f"Initializing configurable feature extractor on {self.device}")
+        logger.info(f"Models to load: {model_configs}")
+        
+        # Load each specified model
+        for model_key in model_configs:
+            if model_key not in AVAILABLE_MODELS:
+                logger.warning(f"Unknown model config: {model_key}")
+                continue
+                
+            config = AVAILABLE_MODELS[model_key]
+            self.model_configs[model_key] = config
+            
+            logger.info(f"Loading {config.description}...")
+            
+            try:
+                if config.model_type == 'dinov2':
+                    self._load_dinov2_model(model_key, config)
+                elif config.model_type == 'clip':
+                    self._load_clip_model(model_key, config)
+                elif config.model_type == 'siglip':
+                    self._load_siglip_model(model_key, config)
+                elif config.model_type == 'eva02':
+                    self._load_eva02_model(model_key, config)
+                else:
+                    logger.error(f"Unsupported model type: {config.model_type}")
+                    
+            except Exception as e:
+                logger.error(f"Failed to load {model_key}: {e}")
+        
+        # Calculate total feature dimension
+        self.total_feature_dim = sum(config.feature_dim for config in self.model_configs.values())
+        logger.info(f"Total feature dimension: {self.total_feature_dim}")
+        
+        # Initialize fusion weights
+        if feature_fusion == "weighted_concat" and len(self.model_configs) > 1:
+            # Equal weights for simplicity, can be optimized later
+            weight_per_model = 1.0 / len(self.model_configs)
+            self.fusion_weights = {key: weight_per_model for key in self.model_configs.keys()}
+    
+    def _load_dinov2_model(self, model_key: str, config: ModelConfig):
+        """Load a DINOv2 model variant."""
+        self.processors[model_key] = AutoImageProcessor.from_pretrained(config.model_name)
+        self.models[model_key] = AutoModel.from_pretrained(config.model_name).to(self.device)
+        self.models[model_key].eval()
+    
+    def _load_clip_model(self, model_key: str, config: ModelConfig):
+        """Load a CLIP model variant."""
+        self.processors[model_key] = CLIPProcessor.from_pretrained(config.model_name)
+        self.models[model_key] = CLIPVisionModel.from_pretrained(config.model_name).to(self.device)
+        self.models[model_key].eval()
+    
+    def _load_siglip_model(self, model_key: str, config: ModelConfig):
+        """Load a SigLIP model."""
+        # SigLIP uses the same interface as CLIP in transformers
+        try:
+            from transformers import SiglipVisionModel, SiglipProcessor
+            self.processors[model_key] = SiglipProcessor.from_pretrained(config.model_name)
+            self.models[model_key] = SiglipVisionModel.from_pretrained(config.model_name).to(self.device)
+            self.models[model_key].eval()
+        except ImportError:
+            logger.warning("SigLIP not available in this transformers version, falling back to CLIP interface")
+            # Fallback to CLIP interface if SigLIP classes not available
+            self.processors[model_key] = CLIPProcessor.from_pretrained(config.model_name)
+            self.models[model_key] = CLIPVisionModel.from_pretrained(config.model_name).to(self.device)
+            self.models[model_key].eval()
+    
+    def _load_eva02_model(self, model_key: str, config: ModelConfig):
+        """Load an EVA-02 model."""
+        # EVA-02 through timm - requires special handling
+        try:
+            import timm
+            self.models[model_key] = timm.create_model(
+                config.model_name.replace('timm/', ''), 
+                pretrained=True,
+                num_classes=0  # Remove classification head
+            ).to(self.device)
+            self.models[model_key].eval()
+            # EVA-02 doesn't need a separate processor, we'll handle preprocessing manually
+            self.processors[model_key] = None
+        except ImportError:
+            logger.error("timm library required for EVA-02 models")
+            raise
+    
+    def _extract_features_from_model(self, model_key: str, image: Image.Image) -> np.ndarray:
+        """Extract features from a specific model."""
+        config = self.model_configs[model_key]
+        
+        if config.model_type == 'dinov2':
+            return self._extract_dinov2_features(model_key, image)
+        elif config.model_type in ['clip', 'siglip']:
+            return self._extract_clip_like_features(model_key, image)
+        elif config.model_type == 'eva02':
+            return self._extract_eva02_features(model_key, image)
+        else:
+            raise ValueError(f"Unknown model type: {config.model_type}")
+    
+    def _extract_dinov2_features(self, model_key: str, image: Image.Image) -> np.ndarray:
+        """Extract DINOv2 features."""
+        inputs = self.processors[model_key](images=image, return_tensors="pt")
+        pixel_values = inputs['pixel_values'].to(self.device)
+        
+        with torch.no_grad():
+            outputs = self.models[model_key](pixel_values)
+            # Use CLS token embedding
+            features = outputs.last_hidden_state[:, 0, :].squeeze().cpu().numpy()
+        
+        return features
+    
+    def _extract_clip_like_features(self, model_key: str, image: Image.Image) -> np.ndarray:
+        """Extract CLIP/SigLIP features."""
+        inputs = self.processors[model_key](images=image, return_tensors="pt")
+        pixel_values = inputs['pixel_values'].to(self.device)
+        
+        with torch.no_grad():
+            outputs = self.models[model_key](pixel_values)
+            features = outputs.pooler_output.squeeze().cpu().numpy()
+        
+        return features
+    
+    def _extract_eva02_features(self, model_key: str, image: Image.Image) -> np.ndarray:
+        """Extract EVA-02 features."""
+        import torchvision.transforms as transforms
+        
+        # EVA-02 preprocessing
+        transform = transforms.Compose([
+            transforms.Resize((448, 448)),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+        ])
+        
+        input_tensor = transform(image).unsqueeze(0).to(self.device)
+        
+        with torch.no_grad():
+            features = self.models[model_key](input_tensor).squeeze().cpu().numpy()
+        
+        return features
+    
+    @torch.no_grad()
+    def extract_features(self, image) -> List[float]:
+        """
+        Extract features using all configured models and fuse them.
+        """
+        # Load and preprocess image
+        if isinstance(image, (str, Path)):
+            image_path = Path(image)
+            if not image_path.is_file():
+                raise FileNotFoundError(f"Image file not found: {image_path}")
+            img = Image.open(image_path).convert("RGB")
+        elif isinstance(image, Image.Image):
+            img = image.convert("RGB")
+        else:
+            raise TypeError("Image must be a file path or PIL Image object")
+        
+        # Extract features from each model
+        feature_dict = {}
+        for model_key in self.model_configs.keys():
+            try:
+                features = self._extract_features_from_model(model_key, img)
+                feature_dict[model_key] = features
+            except Exception as e:
+                logger.error(f"Failed to extract features from {model_key}: {e}")
+        
+        # Fuse features
+        if len(feature_dict) == 1:
+            # Single model - no fusion needed
+            fused_features = list(feature_dict.values())[0]
+        else:
+            # Multiple models - apply fusion
+            fused_features = self._fuse_features(feature_dict)
+        
+        return fused_features.tolist()
+    
+    def _fuse_features(self, feature_dict: Dict[str, np.ndarray]) -> np.ndarray:
+        """Fuse features from multiple models."""
+        if self.feature_fusion == "concat":
+            # Simple concatenation
+            features = [feature_dict[key] for key in sorted(feature_dict.keys())]
+            return np.concatenate(features)
+            
+        elif self.feature_fusion == "weighted_concat":
+            # Weighted concatenation with L2 normalization
+            features = []
+            for key in sorted(feature_dict.keys()):
+                feat = feature_dict[key]
+                # L2 normalize individual features
+                feat = feat / (np.linalg.norm(feat) + 1e-8)
+                # Apply weight
+                weight = self.fusion_weights.get(key, 1.0)
+                feat = feat * weight
+                features.append(feat)
+            
+            fused = np.concatenate(features)
+            # Final L2 normalization
+            return fused / (np.linalg.norm(fused) + 1e-8)
+        
+        else:
+            raise ValueError(f"Unknown fusion method: {self.feature_fusion}")
+    
+    def get_feature_dimension(self) -> int:
+        """Return the total feature dimension."""
+        return self.total_feature_dim
+    
+    def get_model_info(self) -> Dict[str, Any]:
+        """Return information about loaded models."""
+        return {
+            "models": list(self.model_configs.keys()),
+            "model_configs": {k: {
+                "name": v.model_name,
+                "type": v.model_type, 
+                "feature_dim": v.feature_dim,
+                "description": v.description
+            } for k, v in self.model_configs.items()},
+            "total_dimension": self.total_feature_dim,
+            "fusion_method": self.feature_fusion,
+            "device": str(self.device)
+        }
+
+
+def create_feature_extractor_for_index(index_name: str, device: str = 'cpu') -> ConfigurableFeatureExtractor:
+    """
+    Create a feature extractor based on index name.
+    Maps index names to appropriate model configurations.
+    """
+    
+    # Index to model mapping
+    index_model_mapping = {
+        'image_embeddings': ['dinov2-base'],
+        'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
+        'dinov2_large_test': ['dinov2-large'],
+        'dinov2_giant_test': ['dinov2-giant'],
+        'siglip_test': ['siglip-so400m'],
+        'eva02_test': ['eva02-large'],
+        # Add more mappings as needed
+    }
+    
+    # Get model config for this index
+    model_configs = index_model_mapping.get(index_name, ['dinov2-base'])  # Default fallback
+    
+    logger.info(f"Creating feature extractor for index '{index_name}' with models: {model_configs}")
+    
+    return ConfigurableFeatureExtractor(
+        model_configs=model_configs,
+        device=device,
+        feature_fusion='weighted_concat'
+    )
+
+
+def list_available_models() -> Dict[str, ModelConfig]:
+    """Return all available model configurations."""
+    return AVAILABLE_MODELS.copy()
+
+
+if __name__ == "__main__":
+    # Test the model factory
+    print("🔧 Available Models:")
+    for key, config in AVAILABLE_MODELS.items():
+        print(f"  {key}: {config.description} ({config.feature_dim}D)")
+    
+    print("\n🧪 Testing feature extractor creation...")
+    try:
+        extractor = create_feature_extractor_for_index('dinov2_large_test', 'cpu')
+        print(f"✅ Created extractor: {extractor.get_model_info()}")
+    except Exception as e:
+        print(f"❌ Error: {e}")
