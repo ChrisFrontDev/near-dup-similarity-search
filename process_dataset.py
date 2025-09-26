@@ -1,224 +1,204 @@
-"""Process the dataset for similarity search indexing."""
+#!/usr/bin/env python3
+"""
+Enhanced Dataset Processing Script
+Processes large datasets with ensemble features (DINOv2 + CLIP) using bulk operations
+"""
 
-import os
 import logging
-import time
+import argparse
 from pathlib import Path
-from similarity_search import SimilaritySearchEngine
+from typing import List, Tuple, Optional, Dict, Any
+import time
+import numpy as np
+from tqdm import tqdm
+
+from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
+from config import settings
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+def collect_image_paths(dataset_path: Path) -> List[Path]:
+    """Collect all image paths from dataset directory."""
+    supported_extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff']
+    image_paths = []
+    
+    for ext in supported_extensions:
+        image_paths.extend(list(dataset_path.rglob(f"*{ext}")))
+        image_paths.extend(list(dataset_path.rglob(f"*{ext.upper()}")))
+    
+    return sorted(image_paths)
 
-def process_dataset(dataset_path="dataset", 
-                   start_with_subset=True, 
-                   subset_size=100,
-                   batch_size=20):
-    """Process the dataset and index images for similarity search.
+def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
+                            image_paths: List[Path],
+                            batch_size: int = 50,
+                            check_duplicates: bool = True) -> Dict[str, int]:
+    """Process images in batches for better performance."""
     
-    Args:
-        dataset_path: Path to the dataset directory
-        start_with_subset: Whether to start with a small subset for testing
-        subset_size: Number of images to use for initial testing
-        batch_size: Number of images to process in each batch
-    """
-    logger.info("=== Processing Dataset for Similarity Search ===")
+    total_images = len(image_paths)
+    processed = 0
+    skipped = 0
+    errors = 0
     
-    # Initialize search engine
-    logger.info("Initializing similarity search engine...")
-    search_engine = SimilaritySearchEngine()
-    
-    # Get initial stats
-    initial_stats = search_engine.get_stats()
-    logger.info(f"Current index has {initial_stats['index_info']['document_count']} documents")
-    
-    dataset_dir = Path(dataset_path)
-    
-    if start_with_subset:
-        logger.info(f"Starting with subset of {subset_size} images for testing...")
-        process_subset(search_engine, dataset_dir, subset_size, batch_size)
-    else:
-        logger.info("Processing entire dataset...")
-        process_full_dataset(search_engine, dataset_dir, batch_size)
-
-
-def process_subset(search_engine, dataset_dir, subset_size, batch_size):
-    """Process a small subset first for testing."""
-    
-    # Get some images from each category
-    real_images = list(dataset_dir.glob("real/*.jpg"))[:subset_size//2]
-    fake_images = list(dataset_dir.glob("fakes/*.jpg"))[:subset_size//4]
-    working_images = list(dataset_dir.glob("working/*.jpg"))[:subset_size//4]
-    
-    all_images = real_images + fake_images + working_images
-    logger.info(f"Selected {len(all_images)} images for subset processing:")
-    logger.info(f"  - Real: {len(real_images)}")
-    logger.info(f"  - Fakes: {len(fake_images)}")
-    logger.info(f"  - Working: {len(working_images)}")
+    logger.info(f"Processing {total_images} images in batches of {batch_size}")
     
     # Process in batches
-    start_time = time.time()
-    total_added = 0
-    
-    for i in range(0, len(all_images), batch_size):
-        batch = all_images[i:i + batch_size]
-        logger.info(f"Processing batch {i//batch_size + 1}/{(len(all_images)-1)//batch_size + 1}")
+    for i in tqdm(range(0, total_images, batch_size), desc="Processing batches"):
+        batch_paths = image_paths[i:i + batch_size]
+        batch_start_time = time.time()
         
-        for image_path in batch:
+        # Extract features for entire batch
+        batch_data = []
+        batch_processed = 0
+        batch_skipped = 0
+        batch_errors = 0
+        
+        for image_path in batch_paths:
             try:
-                # Determine category
-                category = image_path.parent.name
+                # Check if image already exists (simple duplicate check)
+                if check_duplicates:
+                    # Quick check: search for exact path match
+                    existing = enhanced_engine.vector_store.es.search(
+                        index=enhanced_engine.vector_store.index_name,
+                        body={
+                            "query": {"term": {"image_path": str(image_path)}},
+                            "size": 1
+                        }
+                    )
+                    if existing['hits']['total']['value'] > 0:
+                        batch_skipped += 1
+                        continue
+                
+                # Extract enhanced features
+                features = enhanced_engine.feature_extractor.extract_features(image_path)
+                
+                # Prepare metadata
                 metadata = {
-                    "category": category,
-                    "filename": image_path.name,
-                    "dataset": "main"
+                    'category': image_path.parent.name,
+                    'source_directory': str(image_path.parent),
+                    'filename': image_path.name,
+                    'extractor_type': 'ensemble',
+                    'feature_dimension': len(features)
                 }
                 
-                doc_id = search_engine.add_image(
-                    str(image_path),
-                    metadata=metadata,
-                    check_duplicates=True
-                )
+                batch_data.append((str(image_path), features, metadata))
+                batch_processed += 1
                 
-                if doc_id:
-                    total_added += 1
-                    logger.debug(f"Added {image_path.name} from {category}")
-                else:
-                    logger.debug(f"Skipped {image_path.name} (duplicate)")
-                    
             except Exception as e:
-                logger.error(f"Error processing {image_path}: {str(e)}")
-    
-    elapsed = time.time() - start_time
-    logger.info(f"Subset processing complete!")
-    logger.info(f"  - Processed: {len(all_images)} images")
-    logger.info(f"  - Added: {total_added} images")
-    logger.info(f"  - Time: {elapsed:.1f} seconds")
-    logger.info(f"  - Rate: {len(all_images)/elapsed:.1f} images/second")
-    
-    # Test similarity search
-    test_similarity_search(search_engine, all_images[:3])
-
-
-def process_full_dataset(search_engine, dataset_dir, batch_size):
-    """Process the entire dataset."""
-    
-    categories = ["real", "fakes", "working"]
-    
-    for category in categories:
-        category_dir = dataset_dir / category
-        if not category_dir.exists():
-            logger.warning(f"Category directory not found: {category_dir}")
-            continue
-            
-        logger.info(f"Processing {category} images...")
+                logger.error(f"Error processing {image_path}: {e}")
+                batch_errors += 1
         
-        stats = search_engine.add_images_from_directory(
-            str(category_dir),
-            recursive=True,
-            check_duplicates=True,
-            batch_size=batch_size
-        )
+        # Bulk index the batch
+        if batch_data:
+            try:
+                enhanced_engine.vector_store.add_batch_features(batch_data)
+                processed += batch_processed
+                logger.info(f"Batch {i//batch_size + 1}: Processed {batch_processed}, "
+                          f"Skipped {batch_skipped}, Errors {batch_errors}")
+            except Exception as e:
+                logger.error(f"Error bulk indexing batch: {e}")
+                errors += batch_errors
         
-        logger.info(f"{category.upper()} Results:")
-        logger.info(f"  - Found: {stats['total_found']}")
-        logger.info(f"  - Added: {stats['added']}")
-        logger.info(f"  - Duplicates: {stats['duplicates']}")
-        logger.info(f"  - Errors: {stats['errors']}")
-
-
-def test_similarity_search(search_engine, test_images):
-    """Test similarity search with some sample images."""
-    logger.info("\n=== Testing Similarity Search ===")
-    
-    for test_image in test_images:
-        logger.info(f"\nSearching for images similar to: {test_image.name}")
+        skipped += batch_skipped
+        errors += batch_errors
         
-        try:
-            results = search_engine.search_similar_to_file(
-                str(test_image),
-                k=5,
-                min_score=0.7
-            )
-            
-            if results:
-                logger.info(f"Found {len(results)} similar images:")
-                for i, result in enumerate(results, 1):
-                    logger.info(f"  {i}. {result['image_name']} (score: {result['score']:.3f})")
-                    logger.info(f"     Category: {result['metadata'].get('category', 'unknown')}")
-            else:
-                logger.info("No similar images found")
-                
-        except Exception as e:
-            logger.error(f"Error searching for {test_image.name}: {str(e)}")
-
-
-def find_duplicates_in_dataset(search_engine, threshold=0.95):
-    """Find potential duplicates in the indexed dataset."""
-    logger.info("\n=== Finding Duplicates ===")
+        batch_time = time.time() - batch_start_time
+        if batch_processed > 0:
+            avg_time = batch_time / batch_processed
+            logger.info(f"Batch avg time: {avg_time:.2f}s per image")
     
-    duplicates = search_engine.find_duplicates(threshold=threshold)
-    
-    if duplicates:
-        logger.info(f"Found {len(duplicates)} potential duplicate groups:")
-        
-        for i, group in enumerate(duplicates, 1):
-            logger.info(f"\nGroup {i} ({len(group)} images):")
-            for item in group:
-                # Handle both direct items and search result items
-                if 'image_name' in item:
-                    name = item['image_name']
-                    category = item.get('metadata', {}).get('category', 'unknown')
-                    score = item.get('score', 'N/A')
-                else:
-                    # This is from the _get_all_documents function
-                    path = item.get('image_path', 'unknown')
-                    name = path.split('/')[-1] if path != 'unknown' else 'unknown'
-                    category = item.get('metadata', {}).get('category', 'unknown')
-                    score = 'base'
-                logger.info(f"  - {name} ({category}) [score: {score}]")
-    else:
-        logger.info("No duplicate groups found")
+    return {
+        'processed': processed,
+        'skipped': skipped,
+        'errors': errors,
+        'total': total_images
+    }
 
-
-def get_dataset_analysis(search_engine):
-    """Get analysis of the indexed dataset."""
-    logger.info("\n=== Dataset Analysis ===")
-    
-    stats = search_engine.get_stats()
-    logger.info(f"Total indexed images: {stats['index_info']['document_count']}")
-    
-    # You could add more analysis here like:
-    # - Distribution by category
-    # - Average similarity scores
-    # - Clustering analysis
-
-
-if __name__ == "__main__":
-    import argparse
-    
-    parser = argparse.ArgumentParser(description="Process dataset for similarity search")
-    parser.add_argument("--full", action="store_true", help="Process full dataset (default: subset)")
-    parser.add_argument("--subset-size", type=int, default=100, help="Size of subset to process")
-    parser.add_argument("--batch-size", type=int, default=20, help="Batch size for processing")
-    parser.add_argument("--find-duplicates", action="store_true", help="Find duplicates after processing")
-    parser.add_argument("--threshold", type=float, default=0.95, help="Similarity threshold for duplicates")
+def main():
+    parser = argparse.ArgumentParser(description="Process dataset with enhanced features")
+    parser.add_argument("--dataset-path", type=str, default="dataset",
+                       help="Path to dataset directory")
+    parser.add_argument("--batch-size", type=int, default=50,
+                       help="Number of images to process in each batch")
+    parser.add_argument("--no-duplicates-check", action="store_true",
+                       help="Skip duplicate checking for faster processing")
+    parser.add_argument("--ensemble-models", nargs="+", default=["dinov2", "clip"],
+                       choices=["dinov2", "clip", "resnet"],
+                       help="Models to use in ensemble")
     
     args = parser.parse_args()
     
-    # Process dataset
-    process_dataset(
-        start_with_subset=not args.full,
-        subset_size=args.subset_size,
-        batch_size=args.batch_size
+    dataset_path = Path(args.dataset_path)
+    if not dataset_path.is_dir():
+        logger.error(f"Dataset directory not found: {dataset_path}")
+        return
+    
+    # Initialize enhanced search engine
+    logger.info("Initializing enhanced search engine...")
+    config = SearchConfig(
+        use_ensemble=True,
+        ensemble_models=args.ensemble_models,
+        similarity_metric="weighted",
+        enable_category_boost=True
     )
     
-    if args.find_duplicates:
-        # Initialize search engine and find duplicates
-        search_engine = SimilaritySearchEngine()
-        find_duplicates_in_dataset(search_engine, args.threshold)
-        get_dataset_analysis(search_engine)
+    enhanced_engine = EnhancedSimilaritySearchEngine(
+        search_config=config,
+        device=settings.device
+    )
+    
+    # Collect all image paths
+    logger.info(f"Scanning dataset directory: {dataset_path}")
+    image_paths = collect_image_paths(dataset_path)
+    
+    if not image_paths:
+        logger.error("No images found in dataset directory")
+        return
+    
+    logger.info(f"Found {len(image_paths)} images")
+    
+    # Show categories
+    categories = {}
+    for img_path in image_paths:
+        category = img_path.parent.name
+        categories[category] = categories.get(category, 0) + 1
+    
+    logger.info("Dataset breakdown:")
+    for category, count in categories.items():
+        logger.info(f"  {category}: {count} images")
+    
+    # Start processing
+    start_time = time.time()
+    
+    results = process_images_in_batches(
+        enhanced_engine,
+        image_paths,
+        batch_size=args.batch_size,
+        check_duplicates=not args.no_duplicates_check
+    )
+    
+    total_time = time.time() - start_time
+    
+    # Final report
+    logger.info("\n" + "="*50)
+    logger.info("ENHANCED DATASET PROCESSING COMPLETE!")
+    logger.info("="*50)
+    logger.info(f"📊 Total images: {results['total']}")
+    logger.info(f"✅ Processed: {results['processed']}")
+    logger.info(f"⏭️  Skipped: {results['skipped']}")
+    logger.info(f"❌ Errors: {results['errors']}")
+    logger.info(f"⏱️  Total time: {total_time/60:.1f} minutes")
+    if results['processed'] > 0:
+        logger.info(f"⚡ Avg time: {total_time/results['processed']:.2f}s per image")
+    
+    # Get final index stats
+    try:
+        stats = enhanced_engine.get_enhanced_stats()
+        logger.info(f"📈 Final index size: {stats.get('document_count', 0)} documents")
+        logger.info(f"🧠 Feature dimension: {stats.get('enhanced_features', {}).get('model_info', {}).get('total_dimension', 'unknown')}D")
+    except Exception as e:
+        logger.error(f"Error getting final stats: {e}")
+
+if __name__ == "__main__":
+    main()

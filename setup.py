@@ -90,7 +90,7 @@ def test_installation():
     """Test the installation by importing modules."""
     logger.info("Testing installation...")
     try:
-        from similarity_search import SimilaritySearchEngine
+        from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
         from dinov2_extractor import DINOv2FeatureExtractor
         from elasticsearch_utils import ElasticsearchVectorStore
         logger.info("All modules imported successfully")

@@ -3,7 +3,7 @@
 import os
 import logging
 from pathlib import Path
-from similarity_search import SimilaritySearchEngine
+from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -14,8 +14,9 @@ def example_basic_usage():
     """Basic example of using the similarity search engine."""
     logger.info("=== Basic Usage Example ===")
     
-    # Initialize the search engine
-    search_engine = SimilaritySearchEngine()
+    # Initialize the enhanced search engine
+    search_config = SearchConfig(use_ensemble=True, enable_reranking=True)
+    search_engine = EnhancedSimilaritySearchEngine(search_config=search_config)
     
     # Get system statistics
     stats = search_engine.get_stats()
@@ -144,7 +145,7 @@ def main():
     logger.info("Starting Near-Duplicate Similarity Search Example")
     
     try:
-        # Initialize search engine
+        # Initialize enhanced search engine
         search_engine = example_basic_usage()
         
         # Create sample directory

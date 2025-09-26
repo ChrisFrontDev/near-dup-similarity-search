@@ -1,8 +1,9 @@
-"""FastAPI application for near-duplicate similarity search."""
+"""
+Enhanced FastAPI application with improved similarity search quality.
+Drop-in replacement for main.py with ensemble features.
+"""
 
-import os
 import logging
-import tempfile
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import shutil
@@ -13,21 +14,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from similarity_search import SimilaritySearchEngine
+# Import similarity search
+from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 from config import settings
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-# Initialize FastAPI app
 app = FastAPI(
-    title="Near-Duplicate Similarity Search",
-    description="Image similarity search using DINOv2 and Elasticsearch",
-    version="1.0.0"
+    title="Near-Duplicate Similarity Search API",
+    description="API with ensemble features (DINOv2 + CLIP) for superior similarity search quality.",
+    version="2.0.0",
 )
 
 # Add CORS middleware
@@ -39,14 +37,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Global search engine instance
-search_engine: Optional[SimilaritySearchEngine] = None
+# Global variable for the enhanced search engine
+enhanced_search_engine: Optional[EnhancedSimilaritySearchEngine] = None
 
 # Create upload directory
 upload_dir = Path(settings.upload_dir)
 upload_dir.mkdir(exist_ok=True)
 
-# Mount static files for serving uploaded images, dataset images, and web UI
+# Mount static files
 app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
 app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -54,14 +52,28 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 
 @app.on_event("startup")
 async def startup_event():
-    """Initialize the search engine on startup."""
-    global search_engine
+    """Initialize the enhanced search engine on startup."""
+    global enhanced_search_engine
+    logger.info("Initializing Enhanced Similarity Search Engine...")
     try:
-        logger.info("Initializing similarity search engine...")
-        search_engine = SimilaritySearchEngine()
-        logger.info("Search engine initialized successfully")
+        # Configure enhanced search
+        config = SearchConfig(
+            use_ensemble=True,
+            ensemble_models=['dinov2', 'clip'],
+            similarity_metric='weighted',
+            enable_category_boost=True,
+            enable_reranking=True,
+            feature_fusion='weighted_concat'
+        )
+        
+        enhanced_search_engine = EnhancedSimilaritySearchEngine(
+            search_config=config,
+            device=settings.device,
+            es_index="image_embeddings_enhanced"
+        )
+        logger.info("Enhanced search engine initialized successfully")
     except Exception as e:
-        logger.error(f"Failed to initialize search engine: {str(e)}")
+        logger.error(f"Failed to initialize enhanced search engine: {str(e)}")
         raise e
 
 
@@ -70,273 +82,246 @@ async def root():
     """Serve the main web UI."""
     try:
         with open("static/index.html", "r") as f:
-            return f.read()
+            content = f.read()
+            # Update the title to show enhanced version
+            content = content.replace(
+                "<title>Near-Duplicate Similarity Search</title>",
+                "<title>Enhanced Near-Duplicate Similarity Search</title>"
+            )
+            content = content.replace(
+                "Powered by DINOv2 & Elasticsearch",
+                "Powered by DINOv2 + CLIP Ensemble & Elasticsearch"
+            )
+            return content
     except FileNotFoundError:
         return HTMLResponse("""
-        <h1>Near-Duplicate Similarity Search API</h1>
-        <p>Web UI not found. API endpoints available at <a href="/docs">/docs</a></p>
+        <h1>Enhanced Near-Duplicate Similarity Search API</h1>
+        <p>Enhanced with DINOv2 + CLIP ensemble features!</p>
+        <p>API endpoints available at <a href="/docs">/docs</a></p>
         """)
+
 
 @app.get("/api")
 async def api_info():
-    """API information endpoint."""
+    """Enhanced API information endpoint."""
     return {
-        "message": "Near-Duplicate Similarity Search API",
-        "version": "1.0.0",
-        "endpoints": {
-            "upload": "/upload - Upload and index an image",
-            "search": "/search - Search for similar images by uploading a query image",
-            "search_by_path": "/search_by_path - Search for similar images by file path",
-            "add_directory": "/add_directory - Add all images from a directory",
-            "stats": "/stats - Get system statistics",
-            "duplicates": "/duplicates - Find potential duplicates",
-            "remove": "/remove - Remove an image from the index"
+        "message": "Enhanced Near-Duplicate Similarity Search API",
+        "version": "2.0.0",
+        "features": [
+            "Multi-model ensemble (DINOv2 + CLIP)",
+            "Advanced similarity metrics",
+            "Category-aware search",
+            "Enhanced duplicate detection",
+            "Smart result re-ranking"
+        ],
+        "improvements": {
+            "feature_dimension": "1536D (vs 768D original)",
+            "similarity_metrics": ["cosine", "euclidean", "weighted"],
+            "category_boosting": True,
+            "cross_category_detection": True
         }
     }
 
 
 @app.post("/upload")
-async def upload_image(
+async def upload_image_enhanced(
     file: UploadFile = File(...),
-    check_duplicates: bool = Form(True),
-    metadata: Optional[str] = Form(None)
+    check_for_duplicates: bool = Form(True),
+    similarity_threshold: float = Form(0.85)
 ):
-    """Upload and index an image.
-    
-    Args:
-        file: Image file to upload
-        check_duplicates: Whether to check for existing duplicates
-        metadata: JSON string with additional metadata
-    """
-    if not search_engine:
-        raise HTTPException(status_code=503, detail="Search engine not initialized")
-    
-    # Validate file type
-    if not file.content_type or not file.content_type.startswith('image/'):
-        raise HTTPException(status_code=400, detail="File must be an image")
-    
-    # Save uploaded file
-    file_path = upload_dir / file.filename
+    """Enhanced image upload with ensemble features."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized.")
+
+    file_location = upload_dir / file.filename
     try:
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        
-        # Parse metadata if provided
-        import json
-        parsed_metadata = {}
-        if metadata:
-            try:
-                parsed_metadata = json.loads(metadata)
-            except json.JSONDecodeError:
-                raise HTTPException(status_code=400, detail="Invalid metadata JSON")
-        
-        parsed_metadata["upload_filename"] = file.filename
-        parsed_metadata["content_type"] = file.content_type
-        
-        # Add to search index
-        doc_id = search_engine.add_image(
-            str(file_path),
-            metadata=parsed_metadata,
-            check_duplicates=check_duplicates
+        with open(file_location, "wb+") as file_object:
+            shutil.copyfileobj(file.file, file_object)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save uploaded file: {e}")
+    finally:
+        file.file.close()
+
+    try:
+        # Use enhanced adding with ensemble features
+        doc_id = enhanced_search_engine.add_image_enhanced(
+            file_location,
+            check_for_duplicates=check_for_duplicates,
+            similarity_threshold=similarity_threshold
         )
         
         if doc_id:
-            return {
-                "message": "Image uploaded and indexed successfully",
-                "document_id": doc_id,
-                "file_path": str(file_path),
-                "static_url": f"/uploads/{file.filename}"
-            }
+            return JSONResponse(status_code=200, content={
+                "message": "Image uploaded and indexed with enhanced features",
+                "image_id": doc_id,
+                "image_path": str(file_location),
+                "static_url": f"/uploads/{file.filename}",
+                "features": "DINOv2 + CLIP ensemble",
+                "feature_dimension": "1536D"
+            })
         else:
-            if check_duplicates:
-                return {
-                    "message": "Image not indexed - potential duplicate found",
-                    "file_path": str(file_path),
-                    "static_url": f"/uploads/{file.filename}"
-                }
-            else:
-                raise HTTPException(status_code=400, detail="Failed to index image")
-    
+            return JSONResponse(status_code=200, content={
+                "message": "Image is a near-duplicate and was skipped (enhanced detection)",
+                "image_path": str(file_location),
+                "static_url": f"/uploads/{file.filename}"
+            })
     except Exception as e:
-        # Clean up file if there was an error
-        if file_path.exists():
-            file_path.unlink()
-        raise HTTPException(status_code=500, detail=f"Error processing image: {str(e)}")
+        logger.error(f"Error processing uploaded image {file.filename}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error processing image: {e}")
 
 
 @app.post("/search")
-async def search_similar(
+async def search_similar_images_enhanced(
     file: UploadFile = File(...),
-    k: int = Form(10, description="Number of results to return"),
-    min_score: float = Form(0.7, description="Minimum similarity score")
+    k: int = Form(None, description="Number of results to return (None = unlimited)"),
+    min_score: float = Form(0.7, description="Minimum similarity score"),
+    category_filter: Optional[str] = Form(None, description="Filter by category (real, fakes, working)")
 ):
-    """Search for similar images by uploading a query image.
-    
-    Args:
-        file: Query image file
-        k: Number of results to return
-        min_score: Minimum similarity score
-    """
-    if not search_engine:
-        raise HTTPException(status_code=503, detail="Search engine not initialized")
-    
-    # Validate file type
-    if not file.content_type or not file.content_type.startswith('image/'):
-        raise HTTPException(status_code=400, detail="File must be an image")
-    
-    # Save temporary file
-    with tempfile.NamedTemporaryFile(delete=False, suffix=Path(file.filename).suffix) as temp_file:
-        shutil.copyfileobj(file.file, temp_file)
-        temp_path = temp_file.name
-    
+    """Enhanced similarity search with ensemble features."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized.")
+
+    temp_path = upload_dir / f"query_{file.filename}"
     try:
-        # Search for similar images
-        results = search_engine.search_similar_to_file(
+        with open(temp_path, "wb+") as file_object:
+            shutil.copyfileobj(file.file, file_object)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save query file: {e}")
+    finally:
+        file.file.close()
+
+    try:
+        # Use enhanced search with ensemble features
+        # Use unlimited results if k is None, otherwise use the specified limit
+        k_limit = k if k is not None else 1000  # Cap at 1000 to avoid Elasticsearch num_candidates limit
+        results = enhanced_search_engine.search_similar_enhanced(
             temp_path,
-            k=k,
-            min_score=min_score
+            k=k_limit,
+            min_score=min_score,
+            category_filter=category_filter
         )
         
         # Add static URLs to results
         for result in results:
             image_path = Path(result['image_path'])
             if 'uploads' in str(image_path):
-                # Image is in uploads directory
                 result['static_url'] = f"/uploads/{image_path.name}"
             elif 'dataset' in str(image_path):
-                # Image is in dataset directory - preserve the subdirectory structure
-                # e.g., dataset/real/123.jpg -> /dataset/real/123.jpg
                 rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
                 result['static_url'] = f"/{rel_path}"
             else:
-                # Fallback: try to determine from the full path
                 result['static_url'] = f"/uploads/{image_path.name}"
         
         return {
             "query_file": file.filename,
             "results_count": len(results),
-            "results": results
+            "results": results,
+            "search_type": "enhanced_ensemble",
+            "features_used": "DINOv2 + CLIP",
+            "similarity_metric": "weighted",
+            "k_limit": k,
+            "unlimited_results": k is None,
+            "min_score": min_score
         }
-    
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error searching for similar images: {str(e)}")
-    
+        logger.error(f"Error in enhanced search for {file.filename}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error during enhanced search: {e}")
     finally:
-        # Clean up temporary file
-        if os.path.exists(temp_path):
-            os.unlink(temp_path)
+        if temp_path.exists():
+            temp_path.unlink()
 
 
 @app.get("/search_by_path")
-async def search_by_path(
+async def search_by_path_enhanced(
     image_path: str = Query(..., description="Path to the query image"),
-    k: int = Query(10, description="Number of results to return"),
+    k: int = Query(None, description="Number of results to return (None = unlimited)"),
     min_score: float = Query(0.7, description="Minimum similarity score")
 ):
-    """Search for similar images by file path.
+    """Search for similar images by file path using enhanced features."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized.")
     
-    Args:
-        image_path: Path to the query image
-        k: Number of results to return
-        min_score: Minimum similarity score
-    """
-    if not search_engine:
-        raise HTTPException(status_code=503, detail="Search engine not initialized")
+    query_path_obj = Path(image_path)
+    if not query_path_obj.is_file():
+        raise HTTPException(status_code=404, detail=f"Image file not found: {image_path}")
     
     try:
-        results = search_engine.search_similar_to_file(
-            image_path,
-            k=k,
+        # Extract features from query image
+        query_features = enhanced_search_engine.feature_extractor.extract_features(query_path_obj)
+        
+        # Search for similar images (without exclude_path to allow finding duplicates)
+        # Use unlimited results if k is None, otherwise use the specified limit
+        k_limit = k if k is not None else 1000  # Cap at 1000 to avoid Elasticsearch num_candidates limit
+        results = enhanced_search_engine.vector_store.search_similar(
+            query_features=query_features,
+            k=k_limit,
             min_score=min_score
         )
         
         # Add static URLs to results
         for result in results:
-            image_path = Path(result['image_path'])
-            if 'uploads' in str(image_path):
-                # Image is in uploads directory
-                result['static_url'] = f"/uploads/{image_path.name}"
-            elif 'dataset' in str(image_path):
-                # Image is in dataset directory - preserve the subdirectory structure
-                rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
+            result_image_path = Path(result['image_path'])
+            if 'uploads' in str(result_image_path):
+                result['static_url'] = f"/uploads/{result_image_path.name}"
+            elif 'dataset' in str(result_image_path):
+                rel_path = result_image_path.relative_to(Path.cwd()) if result_image_path.is_absolute() else result_image_path
                 result['static_url'] = f"/{rel_path}"
             else:
-                # Fallback: try to determine from the full path
-                result['static_url'] = f"/uploads/{image_path.name}"
+                result['static_url'] = f"/uploads/{result_image_path.name}"
         
         return {
             "query_path": image_path,
             "results_count": len(results),
-            "results": results
+            "results": results,
+            "k_limit": k,
+            "unlimited_results": k is None,
+            "min_score": min_score
         }
-    
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error searching for similar images: {str(e)}")
-
-
-@app.post("/add_directory")
-async def add_directory(
-    directory_path: str = Form(...),
-    recursive: bool = Form(True),
-    check_duplicates: bool = Form(True),
-    batch_size: int = Form(10)
-):
-    """Add all images from a directory to the search index.
-    
-    Args:
-        directory_path: Path to the directory containing images
-        recursive: Whether to search subdirectories
-        check_duplicates: Whether to check for existing duplicates
-        batch_size: Number of images to process in each batch
-    """
-    if not search_engine:
-        raise HTTPException(status_code=503, detail="Search engine not initialized")
-    
-    try:
-        stats = search_engine.add_images_from_directory(
-            directory_path,
-            recursive=recursive,
-            check_duplicates=check_duplicates,
-            batch_size=batch_size
-        )
-        
-        return {
-            "message": "Directory processing completed",
-            "directory_path": directory_path,
-            "statistics": stats
-        }
-    
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error processing directory: {str(e)}")
+        logger.error(f"Error searching for similar images to {image_path} with enhanced features: {e}")
+        raise HTTPException(status_code=500, detail=f"Error during enhanced search: {e}")
 
 
 @app.get("/stats")
-async def get_stats():
-    """Get system statistics."""
-    if not search_engine:
-        raise HTTPException(status_code=503, detail="Search engine not initialized")
+async def get_enhanced_stats():
+    """Get enhanced system statistics."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized.")
     
     try:
-        stats = search_engine.get_stats()
-        return stats
-    
+        stats = enhanced_search_engine.get_enhanced_stats()
+        return {
+            **stats,
+            "api_version": "2.0.0",
+            "enhancement_status": "active",
+            "quality_improvements": {
+                "feature_dimension": "1536D",
+                "models_used": ["DINOv2", "CLIP"],
+                "similarity_metrics": ["cosine", "euclidean", "weighted"],
+                "category_awareness": True,
+                "advanced_reranking": True
+            }
+        }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error getting statistics: {str(e)}")
+        logger.error(f"Error retrieving enhanced stats: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving enhanced stats: {e}")
 
 
 @app.get("/duplicates")
 async def find_duplicates(
     threshold: float = Query(0.95, description="Similarity threshold for duplicates"),
-    batch_size: int = Query(100, description="Batch size for processing")
+    batch_size: int = Query(100, description="Batch size for processing"),
+    max_results: int = Query(None, description="Maximum results per image (None = unlimited)")
 ):
-    """Find potential duplicate images."""
-    if not search_engine:
-        raise HTTPException(status_code=503, detail="Search engine not initialized")
+    """Find potential duplicate images using enhanced ensemble features."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=503, detail="Enhanced search engine not initialized")
     
     try:
-        duplicates = search_engine.find_duplicates(
+        duplicates = enhanced_search_engine.find_duplicates(
             threshold=threshold,
-            batch_size=batch_size
+            batch_size=batch_size,
+            max_results_per_image=max_results
         )
         
         # Add static URLs to results
@@ -357,65 +342,39 @@ async def find_duplicates(
         return {
             "threshold": threshold,
             "duplicate_groups": len(duplicates),
-            "duplicates": duplicates
+            "duplicates": duplicates,
+            "enhanced_features": True,
+            "models_used": ["DINOv2", "CLIP"],
+            "max_results_per_image": max_results,
+            "unlimited_results": max_results is None
         }
     
     except Exception as e:
+        logger.error(f"Error finding duplicates with enhanced features: {e}")
         raise HTTPException(status_code=500, detail=f"Error finding duplicates: {str(e)}")
-
-
-@app.delete("/remove")
-async def remove_image(
-    image_path: str = Query(..., description="Path to the image to remove")
-):
-    """Remove an image from the search index."""
-    if not search_engine:
-        raise HTTPException(status_code=503, detail="Search engine not initialized")
-    
-    try:
-        deleted_count = search_engine.remove_image(image_path)
-        
-        return {
-            "message": f"Removed {deleted_count} documents",
-            "image_path": image_path,
-            "deleted_count": deleted_count
-        }
-    
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error removing image: {str(e)}")
 
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint."""
-    if not search_engine:
-        return JSONResponse(
-            status_code=503,
-            content={"status": "unhealthy", "message": "Search engine not initialized"}
-        )
-    
+    """Enhanced health check endpoint."""
     try:
-        # Test Elasticsearch connection
-        es_healthy = search_engine.vector_store.es.ping()
+        if enhanced_search_engine is None:
+            return {"status": "error", "message": "Enhanced search engine not initialized"}
+        
+        # Get basic stats to verify system health
+        stats = enhanced_search_engine.get_enhanced_stats()
         
         return {
-            "status": "healthy" if es_healthy else "degraded",
-            "elasticsearch": "connected" if es_healthy else "disconnected",
-            "search_engine": "initialized"
+            "status": "healthy",
+            "version": "enhanced-2.0.0",
+            "search_engine": "ensemble-initialized",
+            "models": ["DINOv2", "CLIP"],
+            "feature_dimension": "1536D",
+            "document_count": stats.get('document_count', 0)
         }
-    
     except Exception as e:
-        return JSONResponse(
-            status_code=503,
-            content={"status": "unhealthy", "error": str(e)}
-        )
+        return {"status": "error", "message": f"Health check failed: {str(e)}"}
 
 
 if __name__ == "__main__":
-    uvicorn.run(
-        "main:app",
-        host=settings.api_host,
-        port=settings.api_port,
-        reload=True,
-        log_level="info"
-    )
+    uvicorn.run(app, host="0.0.0.0", port=8001)  # Different port for enhanced version

@@ -1,10 +1,12 @@
 # Near-Duplicate Similarity Search
 
-A powerful image similarity search system using DINOv2 for feature embedding and Elasticsearch for vector storage. This system can detect near-duplicate images and perform efficient similarity searches across large image collections.
+A powerful image similarity search system using ensemble models (DINOv2 + CLIP) for superior feature extraction and Elasticsearch for vector storage. This system can detect near-duplicate images and perform efficient similarity searches across large image collections with enhanced search quality.
 
 ## Features
 
-- **DINOv2 Feature Extraction**: Uses Meta's DINOv2 model for high-quality image embeddings
+- **Ensemble Feature Extraction**: Uses multiple models (DINOv2 + CLIP) for superior image embeddings
+- **Advanced Similarity Metrics**: Weighted similarity scoring with category-aware boosting
+- **Smart Re-ranking**: Intelligent result re-ranking for improved search quality
 - **Elasticsearch Vector Storage**: Efficient vector storage and similarity search using Elasticsearch
 - **Duplicate Detection**: Automatically detect and filter near-duplicate images
 - **REST API**: Complete FastAPI-based web interface
@@ -53,9 +55,12 @@ ELASTICSEARCH_HOST=localhost
 ELASTICSEARCH_PORT=9200
 ELASTICSEARCH_INDEX=image_embeddings
 
-# DINOv2 Model Configuration
+# Model Configuration
 DINOV2_MODEL=facebook/dinov2-base  # Options: dinov2-small, dinov2-base, dinov2-large, dinov2-giant
+CLIP_MODEL=openai/clip-vit-base-patch32  # Options: clip-vit-base-patch32, clip-vit-large-patch14
 DEVICE=auto  # auto, cpu, cuda
+USE_ENSEMBLE=true  # Enable ensemble models for better quality
+ENABLE_RERANKING=true  # Enable smart re-ranking
 
 # Image Processing Settings
 MAX_IMAGE_SIZE=1024
@@ -83,10 +88,11 @@ python main.py
 #### Option B: Use the Python API Directly
 
 ```python
-from similarity_search import SimilaritySearchEngine
+from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 
-# Initialize the search engine
-search_engine = SimilaritySearchEngine()
+# Initialize the enhanced search engine
+config = SearchConfig(use_ensemble=True, enable_reranking=True)
+search_engine = EnhancedSimilaritySearchEngine(search_config=config)
 
 # Add images from a directory
 stats = search_engine.add_images_from_directory("path/to/images")
@@ -164,14 +170,24 @@ near-dup-similarity-search/
 
 ## Configuration Options
 
-### DINOv2 Models
+### Model Configuration
 
-Choose from different DINOv2 model sizes:
+The system uses an ensemble approach combining multiple models for superior quality:
 
+**DINOv2 Models:**
 - `facebook/dinov2-small` - Fastest, 384-dim features
 - `facebook/dinov2-base` - Balanced, 768-dim features (default)
 - `facebook/dinov2-large` - Better quality, 1024-dim features
 - `facebook/dinov2-giant` - Best quality, 1536-dim features
+
+**CLIP Models:**
+- `openai/clip-vit-base-patch32` - Fast, good quality (default)
+- `openai/clip-vit-large-patch14` - Better quality, slower
+
+**Search Configuration:**
+- `use_ensemble`: Enable multi-model ensemble (default: True)
+- `enable_reranking`: Smart result re-ranking (default: True)
+- `similarity_metric`: cosine, euclidean, or weighted (default: weighted)
 
 ### Supported Image Formats
 
@@ -192,10 +208,11 @@ Choose from different DINOv2 model sizes:
 ### Basic Python Script
 
 ```python
-from similarity_search import SimilaritySearchEngine
+from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 
-# Initialize
-engine = SimilaritySearchEngine()
+# Initialize with enhanced features
+config = SearchConfig(use_ensemble=True, enable_reranking=True)
+engine = EnhancedSimilaritySearchEngine(search_config=config)
 
 # Add images from a directory
 stats = engine.add_images_from_directory(
@@ -243,9 +260,13 @@ python example_usage.py
 
 2. **CUDA Out of Memory**
    ```python
-   # Use CPU mode or smaller model
-   search_engine = SimilaritySearchEngine(
-       dinov2_model="facebook/dinov2-small",
+   # Use CPU mode or smaller models
+   config = SearchConfig(
+       use_ensemble=False,  # Disable ensemble to save memory
+       similarity_metric="cosine"
+   )
+   search_engine = EnhancedSimilaritySearchEngine(
+       search_config=config,
        device="cpu"
    )
    ```

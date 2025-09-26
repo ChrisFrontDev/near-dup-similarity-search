@@ -11,8 +11,9 @@ from typing import List, Dict, Any
 import argparse
 
 from dinov2_extractor import DINOv2FeatureExtractor
-from enhanced_similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
-from similarity_search import SimilaritySearchEngine
+from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
+# Legacy import - now using enhanced engine as default
+# from similarity_search import SimilaritySearchEngine
 from config import settings
 
 # Configure logging
