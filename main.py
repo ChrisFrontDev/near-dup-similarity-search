@@ -16,6 +16,7 @@ import uvicorn
 
 # Import similarity search
 from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
+from index_manager import IndexManager
 from config import settings
 
 # Configure logging
@@ -37,8 +38,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Global variable for the enhanced search engine
+# Global variables for the enhanced search engine and index manager
 enhanced_search_engine: Optional[EnhancedSimilaritySearchEngine] = None
+index_manager: Optional[IndexManager] = None
 
 # Create upload directory
 upload_dir = Path(settings.upload_dir)
@@ -52,10 +54,14 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 
 @app.on_event("startup")
 async def startup_event():
-    """Initialize the enhanced search engine on startup."""
-    global enhanced_search_engine
-    logger.info("Initializing Enhanced Similarity Search Engine...")
+    """Initialize the enhanced search engine and index manager on startup."""
+    global enhanced_search_engine, index_manager
+    logger.info("Initializing Enhanced Similarity Search Engine and Index Manager...")
     try:
+        # Initialize index manager
+        index_manager = IndexManager()
+        logger.info("Index manager initialized successfully")
+        
         # Configure enhanced search
         config = SearchConfig(
             use_ensemble=True,
@@ -66,12 +72,15 @@ async def startup_event():
             feature_fusion='weighted_concat'
         )
         
+        # Use current index from manager, or default
+        current_index = index_manager.current_index or "image_embeddings_enhanced"
+        
         enhanced_search_engine = EnhancedSimilaritySearchEngine(
             search_config=config,
             device=settings.device,
-            es_index="image_embeddings_enhanced"
+            es_index=current_index
         )
-        logger.info("Enhanced search engine initialized successfully")
+        logger.info(f"Enhanced search engine initialized with index: {current_index}")
     except Exception as e:
         logger.error(f"Failed to initialize enhanced search engine: {str(e)}")
         raise e
@@ -354,6 +363,136 @@ async def find_duplicates(
         raise HTTPException(status_code=500, detail=f"Error finding duplicates: {str(e)}")
 
 
+# Index Management Endpoints
+
+@app.get("/indexes")
+async def list_indexes():
+    """List all available indexes."""
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    try:
+        indexes = index_manager.list_available_indexes()
+        return {
+            "indexes": indexes,
+            "current_index": index_manager.current_index,
+            "count": len(indexes)
+        }
+    except Exception as e:
+        logger.error(f"Error listing indexes: {e}")
+        raise HTTPException(status_code=500, detail=f"Error listing indexes: {str(e)}")
+
+
+@app.post("/indexes/switch")
+async def switch_index(index_name: str = Form(...)):
+    """Switch to a different index."""
+    global enhanced_search_engine
+    
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    try:
+        # Switch the index
+        if not index_manager.switch_to_index(index_name):
+            raise HTTPException(status_code=400, detail=f"Failed to switch to index: {index_name}")
+        
+        # Reinitialize the search engine with new index
+        config = SearchConfig(
+            use_ensemble=True,
+            ensemble_models=['dinov2', 'clip'],
+            similarity_metric='weighted',
+            enable_category_boost=True,
+            enable_reranking=True,
+            feature_fusion='weighted_concat'
+        )
+        
+        enhanced_search_engine = EnhancedSimilaritySearchEngine(
+            search_config=config,
+            device=settings.device,
+            es_index=index_name
+        )
+        
+        logger.info(f"Successfully switched to index: {index_name}")
+        return {
+            "message": f"Successfully switched to index: {index_name}",
+            "current_index": index_name,
+            "status": "success"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error switching to index {index_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error switching index: {str(e)}")
+
+
+@app.post("/indexes/create")
+async def create_index(
+    index_name: str = Form(...),
+    feature_dimension: int = Form(...),
+    description: str = Form(None)
+):
+    """Create a new index."""
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    try:
+        if not index_manager.create_new_index(index_name, feature_dimension, description):
+            raise HTTPException(status_code=400, detail=f"Failed to create index: {index_name}")
+        
+        return {
+            "message": f"Successfully created index: {index_name}",
+            "index_name": index_name,
+            "feature_dimension": feature_dimension,
+            "description": description,
+            "status": "success"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error creating index {index_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error creating index: {str(e)}")
+
+
+@app.get("/indexes/info")
+async def get_index_info(index_name: str = Query(None)):
+    """Get information about an index."""
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    try:
+        info = index_manager.get_index_info(index_name)
+        if "error" in info:
+            raise HTTPException(status_code=400, detail=info["error"])
+        
+        return info
+        
+    except Exception as e:
+        logger.error(f"Error getting index info: {e}")
+        raise HTTPException(status_code=500, detail=f"Error getting index info: {str(e)}")
+
+
+@app.delete("/indexes/{index_name}")
+async def delete_index(index_name: str, confirm: bool = Query(False)):
+    """Delete an index (requires confirmation)."""
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Must set confirm=true to delete index")
+    
+    try:
+        if not index_manager.delete_index(index_name, confirm=True):
+            raise HTTPException(status_code=400, detail=f"Failed to delete index: {index_name}")
+        
+        return {
+            "message": f"Successfully deleted index: {index_name}",
+            "deleted_index": index_name,
+            "status": "success"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error deleting index {index_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error deleting index: {str(e)}")
+
+
 @app.get("/health")
 async def health_check():
     """Enhanced health check endpoint."""
@@ -370,7 +509,8 @@ async def health_check():
             "search_engine": "ensemble-initialized",
             "models": ["DINOv2", "CLIP"],
             "feature_dimension": "1536D",
-            "document_count": stats.get('document_count', 0)
+            "document_count": stats.get('document_count', 0),
+            "current_index": index_manager.current_index if index_manager else None
         }
     except Exception as e:
         return {"status": "error", "message": f"Health check failed: {str(e)}"}

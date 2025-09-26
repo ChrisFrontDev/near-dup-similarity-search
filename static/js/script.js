@@ -2,6 +2,8 @@
 let uploadedFiles = [];
 let searchResults = [];
 let systemStats = {};
+let availableIndexes = [];
+let currentIndexData = null;
 let activityStats = {
     uploadSessions: 0,
     searchQueries: 0,
@@ -14,11 +16,14 @@ document.addEventListener('DOMContentLoaded', function() {
     initializeUpload();
     initializeSearch();
     initializeDuplicates();
+    initializeIndexManagement();
     loadSystemStats();
     loadActivityStats();
+    loadAvailableIndexes();
     
     // Load stats periodically
     setInterval(loadSystemStats, 30000);
+    setInterval(loadAvailableIndexes, 60000); // Refresh indexes every minute
 });
 
 // Tab functionality
@@ -43,6 +48,9 @@ function initializeTabs() {
                 loadSystemStats();
             } else if (tabId === 'duplicates') {
                 document.getElementById('duplicatesResults').innerHTML = '';
+            } else if (tabId === 'indexes') {
+                loadAvailableIndexes();
+                loadCurrentIndexInfo();
             }
         });
     });
@@ -503,3 +511,365 @@ async function checkSystemHealth() {
 
 // Initialize health check
 setTimeout(checkSystemHealth, 1000);
+
+// ================================
+// INDEX MANAGEMENT FUNCTIONALITY
+// ================================
+
+// Initialize index management
+function initializeIndexManagement() {
+    const indexSelector = document.getElementById('indexSelector');
+    const switchIndexBtn = document.getElementById('switchIndexBtn');
+    const refreshIndexesBtn = document.getElementById('refreshIndexesBtn');
+    const createIndexBtn = document.getElementById('createIndexBtn');
+    
+    if (indexSelector) {
+        indexSelector.addEventListener('click', showIndexSelectorDropdown);
+    }
+    
+    if (switchIndexBtn) {
+        switchIndexBtn.addEventListener('click', switchToSelectedIndex);
+    }
+    
+    if (refreshIndexesBtn) {
+        refreshIndexesBtn.addEventListener('click', () => {
+            loadAvailableIndexes(true);
+        });
+    }
+    
+    if (createIndexBtn) {
+        createIndexBtn.addEventListener('click', createNewIndex);
+    }
+}
+
+// Show index selector dropdown (for header)
+function showIndexSelectorDropdown() {
+    if (availableIndexes.length === 0) {
+        showToast('Loading indexes...', 'info');
+        loadAvailableIndexes();
+        return;
+    }
+    
+    const options = availableIndexes.map(idx => 
+        `<option value="${idx.name}" ${idx.is_current ? 'selected' : ''}>${idx.name} (${idx.document_count} docs)</option>`
+    ).join('');
+    
+    const dropdown = document.createElement('select');
+    dropdown.className = 'absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg z-50';
+    dropdown.innerHTML = options;
+    dropdown.style.maxHeight = '200px';
+    dropdown.style.overflowY = 'auto';
+    
+    dropdown.addEventListener('change', function() {
+        if (this.value) {
+            switchIndex(this.value);
+        }
+        this.remove();
+    });
+    
+    const selector = document.getElementById('indexSelector');
+    selector.style.position = 'relative';
+    selector.appendChild(dropdown);
+    dropdown.focus();
+    
+    // Remove dropdown when clicking outside
+    setTimeout(() => {
+        document.addEventListener('click', function removeDropdown(e) {
+            if (!selector.contains(e.target)) {
+                dropdown.remove();
+                document.removeEventListener('click', removeDropdown);
+            }
+        });
+    }, 100);
+}
+
+// Load available indexes
+async function loadAvailableIndexes(showMessage = false) {
+    try {
+        if (showMessage) showLoading('Loading indexes...');
+        
+        const response = await fetch('/indexes');
+        const result = await response.json();
+        
+        if (response.ok) {
+            availableIndexes = result.indexes || [];
+            currentIndexData = availableIndexes.find(idx => idx.is_current) || null;
+            
+            updateIndexDisplays();
+            updateIndexDropdown();
+            updateAllIndexesList();
+            
+            if (showMessage) {
+                showToast(`Loaded ${availableIndexes.length} indexes`, 'success');
+            }
+        } else {
+            throw new Error(result.detail || 'Failed to load indexes');
+        }
+    } catch (error) {
+        console.error('Error loading indexes:', error);
+        if (showMessage) {
+            showToast('Failed to load indexes: ' + error.message, 'error');
+        }
+    } finally {
+        if (showMessage) hideLoading();
+    }
+}
+
+// Update index displays
+function updateIndexDisplays() {
+    const currentIndexElement = document.getElementById('currentIndex');
+    if (currentIndexElement) {
+        if (currentIndexData) {
+            currentIndexElement.textContent = currentIndexData.name;
+            currentIndexElement.title = `${currentIndexData.document_count} documents, ${currentIndexData.size}`;
+        } else {
+            currentIndexElement.textContent = 'None';
+            currentIndexElement.title = 'No index selected';
+        }
+    }
+}
+
+// Update index dropdown in the indexes tab
+function updateIndexDropdown() {
+    const dropdown = document.getElementById('indexDropdown');
+    if (dropdown) {
+        dropdown.innerHTML = '';
+        
+        if (availableIndexes.length === 0) {
+            dropdown.innerHTML = '<option value="">No indexes available</option>';
+            return;
+        }
+        
+        dropdown.innerHTML = '<option value="">Select an index...</option>';
+        availableIndexes.forEach(idx => {
+            const option = document.createElement('option');
+            option.value = idx.name;
+            option.textContent = `${idx.name} (${idx.document_count} docs, ${idx.feature_dimension}D)`;
+            if (idx.is_current) {
+                option.selected = true;
+                dropdown.insertBefore(option, dropdown.firstChild);
+            } else {
+                dropdown.appendChild(option);
+            }
+        });
+    }
+}
+
+// Update all indexes list
+function updateAllIndexesList() {
+    const listElement = document.getElementById('allIndexesList');
+    if (!listElement) return;
+    
+    if (availableIndexes.length === 0) {
+        listElement.innerHTML = '<div class="text-center text-gray-500 py-4">No indexes found</div>';
+        return;
+    }
+    
+    listElement.innerHTML = '';
+    
+    availableIndexes.forEach(idx => {
+        const indexItem = document.createElement('div');
+        indexItem.className = `border rounded-lg p-4 ${idx.is_current ? 'border-primary bg-blue-50' : 'border-gray-200'}`;
+        
+        const healthColor = idx.health === 'green' ? 'text-green-500' : 
+                           idx.health === 'yellow' ? 'text-yellow-500' : 'text-red-500';
+        
+        indexItem.innerHTML = `
+            <div class="flex items-center justify-between mb-2">
+                <h4 class="font-medium text-gray-800 flex items-center gap-2">
+                    <i class="fas fa-database text-primary"></i>
+                    ${idx.name}
+                    ${idx.is_current ? '<span class="bg-primary text-white px-2 py-1 rounded-full text-xs">CURRENT</span>' : ''}
+                </h4>
+                <div class="flex items-center gap-1">
+                    <i class="fas fa-circle ${healthColor}"></i>
+                    <span class="text-sm text-gray-600">${idx.health}</span>
+                </div>
+            </div>
+            <div class="grid grid-cols-3 gap-4 text-sm">
+                <div>
+                    <span class="text-gray-600">Documents:</span>
+                    <span class="font-medium">${idx.document_count.toLocaleString()}</span>
+                </div>
+                <div>
+                    <span class="text-gray-600">Size:</span>
+                    <span class="font-medium">${idx.size}</span>
+                </div>
+                <div>
+                    <span class="text-gray-600">Features:</span>
+                    <span class="font-medium">${idx.feature_dimension}D</span>
+                </div>
+            </div>
+            ${!idx.is_current ? `
+                <div class="mt-3">
+                    <button onclick="switchIndex('${idx.name}')" class="bg-primary text-white px-3 py-1 rounded text-sm hover:bg-primary/80 transition-colors">
+                        Switch to this index
+                    </button>
+                </div>
+            ` : ''}
+        `;
+        
+        listElement.appendChild(indexItem);
+    });
+}
+
+// Load current index information
+async function loadCurrentIndexInfo() {
+    try {
+        const response = await fetch('/indexes/info');
+        const info = await response.json();
+        
+        if (response.ok) {
+            updateCurrentIndexInfo(info);
+        }
+    } catch (error) {
+        console.error('Error loading current index info:', error);
+    }
+}
+
+// Update current index info display
+function updateCurrentIndexInfo(info) {
+    const nameElement = document.getElementById('currentIndexName');
+    const docsElement = document.getElementById('currentIndexDocs');
+    const dimElement = document.getElementById('currentIndexDim');
+    const sizeElement = document.getElementById('currentIndexSize');
+    
+    if (info && info.exists) {
+        if (nameElement) nameElement.textContent = info.name || 'Unknown';
+        if (docsElement) docsElement.textContent = (info.document_count || 0).toLocaleString();
+        if (dimElement) {
+            const features = info.mapping?.properties?.features;
+            const dimension = features?.dims || 'Unknown';
+            dimElement.textContent = dimension + 'D';
+        }
+        if (sizeElement) sizeElement.textContent = formatBytes(info.size_in_bytes || 0);
+    } else {
+        if (nameElement) nameElement.textContent = 'No index selected';
+        if (docsElement) docsElement.textContent = '0';
+        if (dimElement) dimElement.textContent = '-';
+        if (sizeElement) sizeElement.textContent = '0 Bytes';
+    }
+}
+
+// Switch to selected index (from dropdown)
+async function switchToSelectedIndex() {
+    const dropdown = document.getElementById('indexDropdown');
+    const selectedIndex = dropdown?.value;
+    
+    if (!selectedIndex) {
+        showToast('Please select an index to switch to', 'warning');
+        return;
+    }
+    
+    await switchIndex(selectedIndex);
+}
+
+// Switch to specified index
+async function switchIndex(indexName) {
+    if (!indexName) return;
+    
+    showLoading(`Switching to index: ${indexName}...`);
+    
+    try {
+        const formData = new FormData();
+        formData.append('index_name', indexName);
+        
+        const response = await fetch('/indexes/switch', {
+            method: 'POST',
+            body: formData
+        });
+        
+        const result = await response.json();
+        
+        if (response.ok) {
+            showToast(`Successfully switched to: ${indexName}`, 'success');
+            
+            // Reload all data
+            await loadAvailableIndexes();
+            await loadCurrentIndexInfo();
+            await loadSystemStats();
+            
+        } else {
+            throw new Error(result.detail || 'Failed to switch index');
+        }
+    } catch (error) {
+        console.error('Error switching index:', error);
+        showToast('Failed to switch index: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+// Create new index
+async function createNewIndex() {
+    const nameElement = document.getElementById('newIndexName');
+    const dimensionElement = document.getElementById('newIndexDimension');
+    const descriptionElement = document.getElementById('newIndexDescription');
+    
+    const name = nameElement?.value.trim();
+    const dimension = parseInt(dimensionElement?.value);
+    const description = descriptionElement?.value.trim();
+    
+    if (!name) {
+        showToast('Please enter an index name', 'warning');
+        nameElement?.focus();
+        return;
+    }
+    
+    if (!dimension || isNaN(dimension)) {
+        showToast('Please select a valid feature dimension', 'warning');
+        dimensionElement?.focus();
+        return;
+    }
+    
+    // Validate index name
+    if (!/^[a-z][a-z0-9_]*$/.test(name)) {
+        showToast('Index name must start with a letter and contain only lowercase letters, numbers, and underscores', 'warning');
+        nameElement?.focus();
+        return;
+    }
+    
+    // Check if index already exists
+    if (availableIndexes.some(idx => idx.name === name)) {
+        showToast('An index with this name already exists', 'warning');
+        nameElement?.focus();
+        return;
+    }
+    
+    showLoading(`Creating index: ${name}...`);
+    
+    try {
+        const formData = new FormData();
+        formData.append('index_name', name);
+        formData.append('feature_dimension', dimension.toString());
+        if (description) {
+            formData.append('description', description);
+        }
+        
+        const response = await fetch('/indexes/create', {
+            method: 'POST',
+            body: formData
+        });
+        
+        const result = await response.json();
+        
+        if (response.ok) {
+            showToast(`Successfully created index: ${name}`, 'success');
+            
+            // Clear form
+            if (nameElement) nameElement.value = '';
+            if (descriptionElement) descriptionElement.value = '';
+            
+            // Reload indexes
+            await loadAvailableIndexes();
+            
+        } else {
+            throw new Error(result.detail || 'Failed to create index');
+        }
+    } catch (error) {
+        console.error('Error creating index:', error);
+        showToast('Failed to create index: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
+}
