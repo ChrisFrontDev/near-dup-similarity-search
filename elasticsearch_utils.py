@@ -228,7 +228,8 @@ class ElasticsearchVectorStore:
                     'image_path': hit['_source']['image_path'],
                     'image_name': hit['_source']['image_name'],
                     'metadata': hit['_source'].get('metadata', {}),
-                    'timestamp': hit['_source']['timestamp']
+                    'timestamp': hit['_source']['timestamp'],
+                    'features': hit['_source'].get('features', [])
                 }
                 results.append(result)
         
