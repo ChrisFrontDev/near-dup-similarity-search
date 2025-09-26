@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Near-Duplicate Similarity Search</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#667eea',
+                        secondary: '#764ba2',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 min-h-screen">
+    <div class="container mx-auto px-4 py-6 max-w-6xl">
+        <!-- Header -->
+        <header class="bg-white/95 backdrop-blur-sm rounded-2xl p-6 mb-6 shadow-xl">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                <div>
+                    <h1 class="text-3xl lg:text-4xl font-bold text-gray-800 mb-2">
+                        <i class="fas fa-search text-primary mr-3"></i>
+                        Near-Duplicate Search
+                    </h1>
+                    <p class="text-gray-600 text-lg">Powered by DINOv2 & Elasticsearch</p>
+                </div>
+                <div class="flex flex-wrap gap-4 justify-center lg:justify-end">
+                    <div class="bg-gradient-to-r from-primary to-secondary text-white px-4 py-3 rounded-xl text-center min-w-[80px]">
+                        <i class="fas fa-images block text-xl mb-1"></i>
+                        <div class="font-bold" id="totalImages">-</div>
+                        <div class="text-xs opacity-90">Images</div>
+                    </div>
+                    <div class="bg-gradient-to-r from-purple-500 to-pink-500 text-white px-4 py-3 rounded-xl text-center min-w-[80px]">
+                        <i class="fas fa-clone block text-xl mb-1"></i>
+                        <div class="font-bold" id="duplicateGroups">-</div>
+                        <div class="text-xs opacity-90">Duplicates</div>
+                    </div>
+                    <div class="bg-gradient-to-r from-green-500 to-blue-500 text-white px-4 py-3 rounded-xl text-center min-w-[80px]">
+                        <i class="fas fa-server block text-xl mb-1"></i>
+                        <div class="font-bold" id="systemStatus">-</div>
+                        <div class="text-xs opacity-90">Status</div>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Navigation -->
+        <nav class="bg-white/95 backdrop-blur-sm rounded-xl p-2 mb-6 shadow-lg">
+            <div class="flex flex-col sm:flex-row gap-2">
+                <button class="tab-btn active flex-1 px-6 py-3 rounded-lg font-medium transition-all duration-200 flex items-center justify-center gap-2" data-tab="upload">
+                    <i class="fas fa-upload"></i>
+                    <span class="hidden sm:inline">Upload & Search</span>
+                </button>
+                <button class="tab-btn flex-1 px-6 py-3 rounded-lg font-medium transition-all duration-200 flex items-center justify-center gap-2" data-tab="duplicates">
+                    <i class="fas fa-copy"></i>
+                    <span class="hidden sm:inline">Find Duplicates</span>
+                </button>
+                <button class="tab-btn flex-1 px-6 py-3 rounded-lg font-medium transition-all duration-200 flex items-center justify-center gap-2" data-tab="stats">
+                    <i class="fas fa-chart-bar"></i>
+                    <span class="hidden sm:inline">Statistics</span>
+                </button>
+            </div>
+        </nav>
+
+        <!-- Upload & Search Tab -->
+        <div class="tab-content" id="upload-tab">
+            <div class="bg-white/95 backdrop-blur-sm rounded-2xl p-6 shadow-xl">
+                <!-- Upload Section -->
+                <div class="mb-8">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-cloud-upload-alt text-primary mr-2"></i>
+                        Upload Images
+                    </h2>
+                    <div class="border-3 border-dashed border-gray-300 rounded-xl p-8 text-center hover:border-primary hover:bg-blue-50/50 transition-all duration-200 cursor-pointer" id="uploadArea">
+                        <i class="fas fa-cloud-upload-alt text-4xl text-primary mb-4"></i>
+                        <h3 class="text-lg font-semibold text-gray-700 mb-2">Drag & Drop Images</h3>
+                        <p class="text-gray-500 mb-4">or click to browse files</p>
+                        <button class="bg-gradient-to-r from-primary to-secondary text-white px-6 py-3 rounded-lg font-medium hover:shadow-lg transition-all duration-200">
+                            Choose Files
+                        </button>
+                        <input type="file" id="fileInput" multiple accept="image/*" class="hidden">
+                    </div>
+                    <div class="mt-4 flex items-center justify-center">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="checkbox" id="checkDuplicates" checked class="w-4 h-4 text-primary rounded focus:ring-primary">
+                            <span class="text-sm text-gray-600">Check for duplicates before adding</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Search Section -->
+                <div class="border-t pt-8">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-search text-primary mr-2"></i>
+                        Search Similar Images
+                    </h2>
+                    <div class="grid grid-cols-1 lg:grid-cols-4 gap-4 items-end">
+                        <div class="lg:col-span-2">
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Query Image</label>
+                            <input type="file" id="queryImage" accept="image/*" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Max Results</label>
+                            <input type="number" id="maxResults" value="10" min="1" max="50" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Min Similarity</label>
+                            <input type="number" id="minScore" value="0.7" min="0" max="1" step="0.1" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
+                        </div>
+                    </div>
+                    <div class="mt-4">
+                        <button id="searchBtn" class="bg-gradient-to-r from-green-500 to-blue-500 text-white px-6 py-3 rounded-lg font-medium hover:shadow-lg transition-all duration-200 flex items-center gap-2">
+                            <i class="fas fa-search"></i>
+                            Search Similar Images
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Results Section -->
+                <div class="mt-8 hidden" id="resultsSection">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-images text-primary mr-2"></i>
+                        Search Results
+                    </h2>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" id="resultsGrid"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Duplicates Tab -->
+        <div class="tab-content hidden" id="duplicates-tab">
+            <div class="bg-white/95 backdrop-blur-sm rounded-2xl p-6 shadow-xl">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+                    <h2 class="text-xl font-bold text-gray-800">
+                        <i class="fas fa-copy text-primary mr-2"></i>
+                        Duplicate Detection
+                    </h2>
+                    <div class="flex items-end gap-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Similarity Threshold</label>
+                            <input type="number" id="duplicateThreshold" value="0.85" min="0" max="1" step="0.05" class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
+                        </div>
+                        <button id="findDuplicatesBtn" class="bg-gradient-to-r from-orange-500 to-red-500 text-white px-6 py-3 rounded-lg font-medium hover:shadow-lg transition-all duration-200 flex items-center gap-2">
+                            <i class="fas fa-search"></i>
+                            Find Duplicates
+                        </button>
+                    </div>
+                </div>
+                <div id="duplicatesResults"></div>
+            </div>
+        </div>
+
+        <!-- Statistics Tab -->
+        <div class="tab-content hidden" id="stats-tab">
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div class="bg-white/95 backdrop-blur-sm rounded-2xl p-6 shadow-xl">
+                    <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <i class="fas fa-database text-primary"></i>
+                        Index Information
+                    </h3>
+                    <div id="indexStats" class="space-y-2 text-sm text-gray-600">Loading...</div>
+                </div>
+                <div class="bg-white/95 backdrop-blur-sm rounded-2xl p-6 shadow-xl">
+                    <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <i class="fas fa-brain text-primary"></i>
+                        Model Information
+                    </h3>
+                    <div id="modelStats" class="space-y-2 text-sm text-gray-600">Loading...</div>
+                </div>
+                <div class="bg-white/95 backdrop-blur-sm rounded-2xl p-6 shadow-xl">
+                    <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <i class="fas fa-activity text-primary"></i>
+                        Activity Tracking
+                    </h3>
+                    <div id="activityStats" class="space-y-2 text-sm text-gray-600">
+                        <div class="flex justify-between">
+                            <span>Upload sessions:</span>
+                            <span class="font-medium" id="uploadSessions">0</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Search queries:</span>
+                            <span class="font-medium" id="searchQueries">0</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Duplicates found:</span>
+                            <span class="font-medium" id="duplicatesFound">0</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Loading Overlay -->
+        <div class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden" id="loadingOverlay">
+            <div class="bg-white rounded-2xl p-8 text-center shadow-2xl max-w-sm mx-4">
+                <div class="animate-spin rounded-full h-12 w-12 border-4 border-primary border-t-transparent mx-auto mb-4"></div>
+                <p class="text-gray-700 font-medium" id="loadingText">Processing...</p>
+            </div>
+        </div>
+
+        <!-- Toast Container -->
+        <div class="fixed top-4 right-4 z-50 space-y-2" id="toastContainer"></div>
+    </div>
+
+    <script src="/static/js/script.js"></script>
+    
+    <style>
+        .tab-btn.active {
+            @apply bg-gradient-to-r from-primary to-secondary text-white shadow-lg;
+        }
+        .tab-btn:not(.active) {
+            @apply text-gray-600 hover:text-primary hover:bg-blue-50;
+        }
+        .dragover {
+            @apply border-primary bg-blue-50/70 scale-[1.02];
+        }
+    </style>
+</body>
+</html>

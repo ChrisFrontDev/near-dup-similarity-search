@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 import shutil
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
@@ -46,8 +46,9 @@ search_engine: Optional[SimilaritySearchEngine] = None
 upload_dir = Path(settings.upload_dir)
 upload_dir.mkdir(exist_ok=True)
 
-# Mount static files for serving uploaded images
-app.mount("/static", StaticFiles(directory=str(upload_dir)), name="static")
+# Mount static files for serving uploaded images and web UI
+app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
 @app.on_event("startup")
@@ -63,9 +64,21 @@ async def startup_event():
         raise e
 
 
-@app.get("/")
+@app.get("/", response_class=HTMLResponse)
 async def root():
-    """Root endpoint with API information."""
+    """Serve the main web UI."""
+    try:
+        with open("static/index.html", "r") as f:
+            return f.read()
+    except FileNotFoundError:
+        return HTMLResponse("""
+        <h1>Near-Duplicate Similarity Search API</h1>
+        <p>Web UI not found. API endpoints available at <a href="/docs">/docs</a></p>
+        """)
+
+@app.get("/api")
+async def api_info():
+    """API information endpoint."""
     return {
         "message": "Near-Duplicate Similarity Search API",
         "version": "1.0.0",
@@ -131,14 +144,14 @@ async def upload_image(
                 "message": "Image uploaded and indexed successfully",
                 "document_id": doc_id,
                 "file_path": str(file_path),
-                "static_url": f"/static/{file.filename}"
+                "static_url": f"/uploads/{file.filename}"
             }
         else:
             if check_duplicates:
                 return {
                     "message": "Image not indexed - potential duplicate found",
                     "file_path": str(file_path),
-                    "static_url": f"/static/{file.filename}"
+                    "static_url": f"/uploads/{file.filename}"
                 }
             else:
                 raise HTTPException(status_code=400, detail="Failed to index image")
@@ -186,7 +199,7 @@ async def search_similar(
         # Add static URLs to results
         for result in results:
             filename = Path(result['image_path']).name
-            result['static_url'] = f"/static/{filename}"
+            result['static_url'] = f"/uploads/{filename}"
         
         return {
             "query_file": file.filename,
@@ -230,7 +243,7 @@ async def search_by_path(
         for result in results:
             if upload_dir.name in result['image_path']:
                 filename = Path(result['image_path']).name
-                result['static_url'] = f"/static/{filename}"
+                result['static_url'] = f"/uploads/{filename}"
         
         return {
             "query_path": image_path,
@@ -312,7 +325,7 @@ async def find_duplicates(
             for item in group:
                 if upload_dir.name in item['image_path']:
                     filename = Path(item['image_path']).name
-                    item['static_url'] = f"/static/{filename}"
+                    item['static_url'] = f"/uploads/{filename}"
         
         return {
             "threshold": threshold,
