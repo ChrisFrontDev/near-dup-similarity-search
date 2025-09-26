@@ -358,6 +358,162 @@ class EnhancedSimilaritySearchEngine:
         logger.info(f"Benchmark results: {results}")
         return results
 
+    def search_similar_to_features(self, 
+                                   query_features: np.ndarray,
+                                   k: int = 10,
+                                   min_score: float = 0.7,
+                                   exclude_path: str = None) -> List[Dict[str, Any]]:
+        """
+        Enhanced search for similar images using feature vectors.
+        """
+        # Convert numpy array to list for Elasticsearch
+        query_features_list = query_features.tolist() if hasattr(query_features, 'tolist') else list(query_features)
+        
+        # Get initial results from Elasticsearch
+        es_results = self.vector_store.search_similar(
+            query_features_list, k=k*2, min_score=min_score*0.8  # Get more results for reranking
+        )
+        
+        if not es_results:
+            return []
+        
+        # Enhanced re-ranking using multiple similarity metrics
+        enhanced_results = []
+        query_features_np = np.array(query_features_list)
+        
+        for result in es_results:
+            # Skip excluded path if specified
+            if exclude_path and result.get('image_path') == exclude_path:
+                continue
+                
+            result_features_np = np.array(result.get('features', []))
+            
+            if len(result_features_np) == 0:
+                continue
+            
+            # Calculate multiple similarity scores
+            similarities = {
+                'cosine': self.similarity_metrics.cosine_similarity(query_features_np, result_features_np),
+                'euclidean': self.similarity_metrics.euclidean_similarity(query_features_np, result_features_np),
+                'pearson': self.similarity_metrics.pearson_similarity(query_features_np, result_features_np)
+            }
+            
+            # Use weighted combination based on config
+            if self.config.similarity_metric == "weighted":
+                final_score = self.similarity_metrics.weighted_similarity(query_features_np, result_features_np)
+            else:
+                final_score = similarities.get(self.config.similarity_metric, similarities['cosine'])
+            
+            if final_score >= min_score:
+                result['enhanced_score'] = final_score
+                result['similarity_breakdown'] = similarities
+                enhanced_results.append(result)
+        
+        # Sort by enhanced score and limit to k results
+        enhanced_results.sort(key=lambda x: x['enhanced_score'], reverse=True)
+        return enhanced_results[:k]
+
+    def find_duplicates(self, 
+                       threshold: float = 0.95,
+                       batch_size: int = 100) -> List[List[Dict[str, Any]]]:
+        """
+        Find potential duplicate images using enhanced ensemble features.
+        
+        Args:
+            threshold: Similarity threshold for considering images as duplicates
+            batch_size: Number of images to process at once
+            
+        Returns:
+            List of duplicate groups
+        """
+        logger.info(f"Finding duplicates with enhanced features, threshold {threshold}")
+        
+        # Get all documents from the enhanced index
+        all_docs = self._get_all_documents(batch_size)
+        duplicates = []
+        processed = set()
+        
+        for doc in all_docs:
+            if doc['id'] in processed:
+                continue
+            
+            # Search for similar images using enhanced features
+            similar = self.search_similar_to_features(
+                np.array(doc['features']),
+                k=50,
+                min_score=threshold,
+                exclude_path=doc['image_path']
+            )
+            
+            if similar:
+                # Create duplicate group
+                group = [doc] + similar
+                duplicates.append(group)
+                
+                # Mark all as processed
+                processed.add(doc['id'])
+                for sim in similar:
+                    processed.add(sim['id'])
+        
+        logger.info(f"Found {len(duplicates)} potential duplicate groups using enhanced features")
+        return duplicates
+    
+    def _get_all_documents(self, batch_size: int = 100) -> List[Dict[str, Any]]:
+        """
+        Get all documents from the enhanced index.
+        
+        Args:
+            batch_size: Number of documents to fetch at once
+            
+        Returns:
+            List of all documents with enhanced metadata
+        """
+        docs = []
+        
+        response = self.vector_store.es.search(
+            index=self.vector_store.index_name,
+            body={
+                "query": {"match_all": {}},
+                "_source": ["image_path", "features", "metadata"]
+            },
+            size=batch_size,
+            scroll='2m'
+        )
+        
+        scroll_id = response['_scroll_id']
+        
+        # Process initial batch
+        for hit in response['hits']['hits']:
+            docs.append({
+                'id': hit['_id'],
+                'image_path': hit['_source']['image_path'],
+                'features': hit['_source']['features'],
+                'metadata': hit['_source'].get('metadata', {}),
+                'enhanced': True  # Mark as enhanced feature
+            })
+        
+        # Continue scrolling for large datasets
+        while len(response['hits']['hits']) > 0:
+            response = self.vector_store.es.scroll(
+                scroll_id=scroll_id,
+                scroll='2m'
+            )
+            
+            for hit in response['hits']['hits']:
+                docs.append({
+                    'id': hit['_id'],
+                    'image_path': hit['_source']['image_path'],
+                    'features': hit['_source']['features'],
+                    'metadata': hit['_source'].get('metadata', {}),
+                    'enhanced': True
+                })
+        
+        # Clear scroll
+        self.vector_store.es.clear_scroll(scroll_id=scroll_id)
+        
+        logger.info(f"Retrieved {len(docs)} documents from enhanced index")
+        return docs
+
     def get_enhanced_stats(self) -> Dict[str, Any]:
         """
         Get enhanced statistics about the search engine.

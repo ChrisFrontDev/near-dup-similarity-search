@@ -297,6 +297,49 @@ async def get_enhanced_stats():
         raise HTTPException(status_code=500, detail=f"Error retrieving enhanced stats: {e}")
 
 
+@app.get("/duplicates")
+async def find_duplicates(
+    threshold: float = Query(0.95, description="Similarity threshold for duplicates"),
+    batch_size: int = Query(100, description="Batch size for processing")
+):
+    """Find potential duplicate images using enhanced ensemble features."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=503, detail="Enhanced search engine not initialized")
+    
+    try:
+        duplicates = enhanced_search_engine.find_duplicates(
+            threshold=threshold,
+            batch_size=batch_size
+        )
+        
+        # Add static URLs to results
+        for group in duplicates:
+            for item in group:
+                image_path = Path(item['image_path'])
+                if 'uploads' in str(image_path):
+                    # Image is in uploads directory
+                    item['static_url'] = f"/uploads/{image_path.name}"
+                elif 'dataset' in str(image_path):
+                    # Image is in dataset directory - preserve the subdirectory structure
+                    rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
+                    item['static_url'] = f"/{rel_path}"
+                else:
+                    # Fallback: try to determine from the full path
+                    item['static_url'] = f"/uploads/{image_path.name}"
+        
+        return {
+            "threshold": threshold,
+            "duplicate_groups": len(duplicates),
+            "duplicates": duplicates,
+            "enhanced_features": True,
+            "models_used": ["DINOv2", "CLIP"]
+        }
+    
+    except Exception as e:
+        logger.error(f"Error finding duplicates with enhanced features: {e}")
+        raise HTTPException(status_code=500, detail=f"Error finding duplicates: {str(e)}")
+
+
 @app.get("/health")
 async def health_check():
     """Enhanced health check endpoint."""
