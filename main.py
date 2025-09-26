@@ -167,8 +167,8 @@ async def upload_image(
 @app.post("/search")
 async def search_similar(
     file: UploadFile = File(...),
-    k: int = Query(10, description="Number of results to return"),
-    min_score: float = Query(0.7, description="Minimum similarity score")
+    k: int = Form(10, description="Number of results to return"),
+    min_score: float = Form(0.7, description="Minimum similarity score")
 ):
     """Search for similar images by uploading a query image.
     

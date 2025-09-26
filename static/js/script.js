@@ -167,6 +167,17 @@ async function performSearch() {
         return;
     }
     
+    // Validate parameters
+    if (isNaN(maxResults) || maxResults < 1 || maxResults > 50) {
+        showToast('Max Results must be between 1 and 50', 'warning');
+        return;
+    }
+    
+    if (isNaN(minScore) || minScore < 0 || minScore > 1) {
+        showToast('Min Similarity must be between 0 and 1', 'warning');
+        return;
+    }
+    
     showLoading('Searching for similar images...');
     
     try {
@@ -189,7 +200,7 @@ async function performSearch() {
             activityStats.searchQueries++;
             updateActivityStats();
             
-            showToast(`Found ${searchResults.length} similar images`, 'success');
+            showToast(`Found ${searchResults.length} similar images (max: ${maxResults}, min similarity: ${(minScore * 100).toFixed(0)}%)`, 'success');
         } else {
             throw new Error(result.detail || 'Search failed');
         }
