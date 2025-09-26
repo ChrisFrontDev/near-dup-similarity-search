@@ -153,13 +153,31 @@ async function handleFileUpload(files) {
 // Search functionality
 function initializeSearch() {
     const searchBtn = document.getElementById('searchBtn');
+    const unlimitedCheckbox = document.getElementById('unlimitedResults');
+    const maxResultsInput = document.getElementById('maxResults');
+    
     searchBtn.addEventListener('click', performSearch);
+    
+    // Handle unlimited results checkbox
+    unlimitedCheckbox.addEventListener('change', function() {
+        if (this.checked) {
+            maxResultsInput.disabled = true;
+            maxResultsInput.style.opacity = '0.5';
+            maxResultsInput.placeholder = 'Unlimited';
+        } else {
+            maxResultsInput.disabled = false;
+            maxResultsInput.style.opacity = '1';
+            maxResultsInput.placeholder = 'e.g. 10';
+        }
+    });
 }
 
 // Perform similarity search
 async function performSearch() {
     const queryImage = document.getElementById('queryImage').files[0];
-    const maxResults = parseInt(document.getElementById('maxResults').value);
+    const maxResultsInput = document.getElementById('maxResults');
+    const unlimitedResults = document.getElementById('unlimitedResults').checked;
+    const maxResults = unlimitedResults ? null : parseInt(maxResultsInput.value);
     const minScore = parseFloat(document.getElementById('minScore').value);
     
     if (!queryImage) {
@@ -167,10 +185,12 @@ async function performSearch() {
         return;
     }
     
-    // Validate parameters
-    if (isNaN(maxResults) || maxResults < 1 || maxResults > 50) {
-        showToast('Max Results must be between 1 and 50', 'warning');
-        return;
+    // Validate parameters only when not unlimited
+    if (!unlimitedResults) {
+        if (isNaN(maxResults) || maxResults < 1) {
+            showToast('Max Results must be a positive number when not unlimited', 'warning');
+            return;
+        }
     }
     
     if (isNaN(minScore) || minScore < 0 || minScore > 1) {
@@ -183,7 +203,10 @@ async function performSearch() {
     try {
         const formData = new FormData();
         formData.append('file', queryImage);
-        formData.append('k', maxResults);
+        if (maxResults !== null) {
+            formData.append('k', maxResults);
+        }
+        // Note: when k is not appended, backend treats it as unlimited (None)
         formData.append('min_score', minScore);
         
         const response = await fetch('/search', {
@@ -200,7 +223,8 @@ async function performSearch() {
             activityStats.searchQueries++;
             updateActivityStats();
             
-            showToast(`Found ${searchResults.length} similar images (max: ${maxResults}, min similarity: ${(minScore * 100).toFixed(0)}%)`, 'success');
+            const maxResultsText = maxResults === null ? 'unlimited' : maxResults;
+            showToast(`Found ${searchResults.length} similar images (max: ${maxResultsText}, min similarity: ${(minScore * 100).toFixed(0)}%)`, 'success');
         } else {
             throw new Error(result.detail || 'Search failed');
         }

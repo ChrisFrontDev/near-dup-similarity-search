@@ -173,7 +173,7 @@ async def upload_image_enhanced(
 @app.post("/search")
 async def search_similar_images_enhanced(
     file: UploadFile = File(...),
-    k: int = Form(10, description="Number of results to return"),
+    k: int = Form(None, description="Number of results to return (None = unlimited)"),
     min_score: float = Form(0.7, description="Minimum similarity score"),
     category_filter: Optional[str] = Form(None, description="Filter by category (real, fakes, working)")
 ):
@@ -192,9 +192,11 @@ async def search_similar_images_enhanced(
 
     try:
         # Use enhanced search with ensemble features
+        # Use unlimited results if k is None, otherwise use the specified limit
+        k_limit = k if k is not None else 1000  # Cap at 1000 to avoid Elasticsearch num_candidates limit
         results = enhanced_search_engine.search_similar_enhanced(
             temp_path,
-            k=k,
+            k=k_limit,
             min_score=min_score,
             category_filter=category_filter
         )
@@ -216,7 +218,10 @@ async def search_similar_images_enhanced(
             "results": results,
             "search_type": "enhanced_ensemble",
             "features_used": "DINOv2 + CLIP",
-            "similarity_metric": "weighted"
+            "similarity_metric": "weighted",
+            "k_limit": k,
+            "unlimited_results": k is None,
+            "min_score": min_score
         }
     except Exception as e:
         logger.error(f"Error in enhanced search for {file.filename}: {e}")
@@ -229,7 +234,7 @@ async def search_similar_images_enhanced(
 @app.get("/search_by_path")
 async def search_by_path_enhanced(
     image_path: str = Query(..., description="Path to the query image"),
-    k: int = Query(10, description="Number of results to return"),
+    k: int = Query(None, description="Number of results to return (None = unlimited)"),
     min_score: float = Query(0.7, description="Minimum similarity score")
 ):
     """Search for similar images by file path using enhanced features."""
@@ -245,9 +250,11 @@ async def search_by_path_enhanced(
         query_features = enhanced_search_engine.feature_extractor.extract_features(query_path_obj)
         
         # Search for similar images (without exclude_path to allow finding duplicates)
+        # Use unlimited results if k is None, otherwise use the specified limit
+        k_limit = k if k is not None else 1000  # Cap at 1000 to avoid Elasticsearch num_candidates limit
         results = enhanced_search_engine.vector_store.search_similar(
             query_features=query_features,
-            k=k,
+            k=k_limit,
             min_score=min_score
         )
         
@@ -265,7 +272,10 @@ async def search_by_path_enhanced(
         return {
             "query_path": image_path,
             "results_count": len(results),
-            "results": results
+            "results": results,
+            "k_limit": k,
+            "unlimited_results": k is None,
+            "min_score": min_score
         }
     except Exception as e:
         logger.error(f"Error searching for similar images to {image_path} with enhanced features: {e}")
@@ -300,7 +310,8 @@ async def get_enhanced_stats():
 @app.get("/duplicates")
 async def find_duplicates(
     threshold: float = Query(0.95, description="Similarity threshold for duplicates"),
-    batch_size: int = Query(100, description="Batch size for processing")
+    batch_size: int = Query(100, description="Batch size for processing"),
+    max_results: int = Query(None, description="Maximum results per image (None = unlimited)")
 ):
     """Find potential duplicate images using enhanced ensemble features."""
     if enhanced_search_engine is None:
@@ -309,7 +320,8 @@ async def find_duplicates(
     try:
         duplicates = enhanced_search_engine.find_duplicates(
             threshold=threshold,
-            batch_size=batch_size
+            batch_size=batch_size,
+            max_results_per_image=max_results
         )
         
         # Add static URLs to results
@@ -332,7 +344,9 @@ async def find_duplicates(
             "duplicate_groups": len(duplicates),
             "duplicates": duplicates,
             "enhanced_features": True,
-            "models_used": ["DINOv2", "CLIP"]
+            "models_used": ["DINOv2", "CLIP"],
+            "max_results_per_image": max_results,
+            "unlimited_results": max_results is None
         }
     
     except Exception as e:

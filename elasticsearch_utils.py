@@ -191,12 +191,14 @@ class ElasticsearchVectorStore:
         min_score = min_score or settings.similarity_threshold
         
         # Build query using the new KNN body parameter format
+        # Cap num_candidates at Elasticsearch's maximum limit of 10000
+        num_candidates = min(k * 10, 10000)
         search_body = {
             "knn": {
                 "field": "features",
                 "query_vector": query_features.tolist() if isinstance(query_features, np.ndarray) else query_features,
                 "k": k,
-                "num_candidates": k * 10  # Elasticsearch recommendation for better recall
+                "num_candidates": num_candidates
             },
             "size": k
         }

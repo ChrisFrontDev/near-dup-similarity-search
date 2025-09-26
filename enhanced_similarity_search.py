@@ -415,13 +415,15 @@ class EnhancedSimilaritySearchEngine:
 
     def find_duplicates(self, 
                        threshold: float = 0.95,
-                       batch_size: int = 100) -> List[List[Dict[str, Any]]]:
+                       batch_size: int = 100,
+                       max_results_per_image: int = None) -> List[List[Dict[str, Any]]]:
         """
         Find potential duplicate images using enhanced ensemble features.
         
         Args:
             threshold: Similarity threshold for considering images as duplicates
             batch_size: Number of images to process at once
+            max_results_per_image: Maximum similar images to find per image (None = unlimited)
             
         Returns:
             List of duplicate groups
@@ -438,9 +440,12 @@ class EnhancedSimilaritySearchEngine:
                 continue
             
             # Search for similar images using enhanced features
+            # Use unlimited results if max_results_per_image is None, otherwise use the specified limit
+            # Cap at 1000 to avoid Elasticsearch num_candidates limit issues
+            k_limit = max_results_per_image if max_results_per_image is not None else 1000
             similar = self.search_similar_to_features(
                 np.array(doc['features']),
-                k=50,
+                k=k_limit,
                 min_score=threshold,
                 exclude_path=doc['image_path']
             )
