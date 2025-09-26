@@ -104,7 +104,7 @@ async function handleFileUpload(files) {
             
             const formData = new FormData();
             formData.append('file', file);
-            formData.append('check_duplicates', checkDuplicates);
+            formData.append('check_for_duplicates', checkDuplicates);
             
             try {
                 const response = await fetch('/upload', {
