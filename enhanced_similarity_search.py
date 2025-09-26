@@ -7,7 +7,7 @@ import numpy as np
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Union, Tuple
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ensemble_extractor import EnsembleFeatureExtractor, AdvancedSimilarityMetrics, CategoryAwareSearch
 from elasticsearch_utils import ElasticsearchVectorStore
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class SearchConfig:
     """Configuration for enhanced similarity search."""
     use_ensemble: bool = True
-    ensemble_models: List[str] = None
+    ensemble_models: List[str] = field(default_factory=lambda: ["dinov2", "clip"])
     similarity_metric: str = "weighted"  # cosine, euclidean, weighted
     enable_category_boost: bool = True
     enable_reranking: bool = True
