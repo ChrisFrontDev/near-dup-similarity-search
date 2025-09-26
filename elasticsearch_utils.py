@@ -190,19 +190,20 @@ class ElasticsearchVectorStore:
         k = k or settings.max_results
         min_score = min_score or settings.similarity_threshold
         
-        # Build query
-        query = {
+        # Build query using the new KNN body parameter format
+        search_body = {
             "knn": {
                 "field": "features",
                 "query_vector": query_features.tolist() if isinstance(query_features, np.ndarray) else query_features,
                 "k": k,
                 "num_candidates": k * 10  # Elasticsearch recommendation for better recall
-            }
+            },
+            "size": k
         }
         
         # Add exclusion filter if specified
         if exclude_path:
-            query["knn"]["filter"] = {
+            search_body["knn"]["filter"] = {
                 "bool": {
                     "must_not": {
                         "term": {"image_path": exclude_path}
@@ -213,8 +214,7 @@ class ElasticsearchVectorStore:
         # Execute search
         response = self.es.search(
             index=self.index_name,
-            body={"query": query},
-            size=k
+            body=search_body
         )
         
         # Process results
