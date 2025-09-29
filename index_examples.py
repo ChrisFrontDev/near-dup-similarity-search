@@ -103,10 +103,10 @@ def example_search_engine_integration():
     print(f"🎯 Using index: {current_index}")
     
     if current_index:
-        # Create search engine with current index
+        # Create search engine with current index using new model factory
         config = SearchConfig(
-            use_ensemble=True,
-            ensemble_models=['dinov2', 'clip'],
+            use_configurable_models=True,  # Use new model factory
+            use_ensemble=False,  # Disable legacy ensemble
             similarity_metric='weighted'
         )
         

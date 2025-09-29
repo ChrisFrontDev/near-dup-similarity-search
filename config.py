@@ -18,9 +18,14 @@ class Settings(BaseSettings):
     elasticsearch_password: Optional[str] = None
     elasticsearch_index: str = "image_embeddings"
     
-    # DINOv2 model settings
-    dinov2_model: str = "facebook/dinov2-base"  # Can also use dinov2-small, dinov2-large, dinov2-giant
+    # Model configuration settings
+    # Legacy DINOv2 model setting (for backward compatibility)
+    dinov2_model: str = "facebook/dinov2-base"  # Legacy setting
     device: str = "cpu"  # Will be auto-detected to use GPU if available
+    
+    # New model factory settings (recommended)
+    default_models: list = ["dinov2-base"]  # Default models for new indexes
+    enable_model_factory: bool = True  # Use new configurable model factory by default
     
     # Image processing settings
     max_image_size: int = 1024

@@ -38,11 +38,12 @@ class SimilarityQualityTester:
         logger.info("Loading original DINOv2 engine...")
         self.original_engine = SimilaritySearchEngine(device=device)
         
-        # Enhanced engine (Ensemble)
-        logger.info("Loading enhanced ensemble engine...")
+        # Enhanced engine (New Model Factory)
+        logger.info("Loading enhanced configurable model engine...")
         config = SearchConfig(
-            use_ensemble=True,
-            ensemble_models=['dinov2', 'clip'],  # Start with DINOv2 + CLIP
+            use_configurable_models=True,  # Use new model factory
+            model_configs=['dinov2-base', 'clip-base'],  # Equivalent to old ensemble
+            use_ensemble=False,  # Disable legacy ensemble
             similarity_metric='weighted',
             enable_category_boost=True,
             enable_reranking=True,

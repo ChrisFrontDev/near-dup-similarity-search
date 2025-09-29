@@ -134,11 +134,11 @@ def main():
         logger.error(f"Dataset directory not found: {dataset_path}")
         return
     
-    # Initialize enhanced search engine
+    # Initialize enhanced search engine with new model factory
     logger.info("Initializing enhanced search engine...")
     config = SearchConfig(
-        use_ensemble=True,
-        ensemble_models=args.ensemble_models,
+        use_configurable_models=True,  # Use new model factory
+        use_ensemble=False,  # Disable legacy ensemble
         similarity_metric="weighted",
         enable_category_boost=True
     )

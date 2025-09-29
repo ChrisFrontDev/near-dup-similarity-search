@@ -365,6 +365,56 @@ async def get_available_models():
         raise HTTPException(status_code=500, detail=f"Error retrieving model configurations: {e}")
 
 
+@app.get("/models/preview")
+async def preview_model_config_for_index(index_name: str = Query(..., description="Index name to preview model configuration")):
+    """Preview which model configuration will be used for a specific index name."""
+    try:
+        from model_factory import create_feature_extractor_for_index, AVAILABLE_MODELS
+        
+        # Get the model configuration that would be used for this index
+        # We'll use the same logic as create_feature_extractor_for_index but just return the info
+        index_model_mapping = {
+            'image_embeddings': ['dinov2-base'],
+            'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
+            'dinov2_large_test': ['dinov2-large'],
+            'dinov2_giant_test': ['dinov2-giant'],
+            'siglip_test': ['siglip-so400m'],
+            'eva02_test': ['eva02-large'],
+        }
+        
+        # Get model configs for this index (or default)
+        model_configs = index_model_mapping.get(index_name, ['dinov2-base'])
+        
+        # Build detailed info about each model
+        model_details = []
+        total_dimension = 0
+        
+        for model_key in model_configs:
+            if model_key in AVAILABLE_MODELS:
+                config = AVAILABLE_MODELS[model_key]
+                model_details.append({
+                    "key": model_key,
+                    "name": config.model_name,
+                    "type": config.model_type,
+                    "feature_dim": config.feature_dim,
+                    "description": config.description
+                })
+                total_dimension += config.feature_dim
+        
+        return {
+            "index_name": index_name,
+            "model_configs": model_configs,
+            "model_details": model_details,
+            "total_dimension": total_dimension,
+            "fusion_method": "weighted_concat" if len(model_configs) > 1 else "single_model",
+            "recommendation": "This combination will be automatically used for this index name"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error previewing model config for index {index_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error previewing model config: {e}")
+
+
 @app.get("/duplicates")
 async def find_duplicates(
     threshold: float = Query(0.95, description="Similarity threshold for duplicates"),
@@ -416,16 +466,58 @@ async def find_duplicates(
 
 @app.get("/indexes")
 async def list_indexes():
-    """List all available indexes."""
+    """List all available indexes with model configuration information."""
     if index_manager is None:
         raise HTTPException(status_code=500, detail="Index manager not initialized")
     
     try:
         indexes = index_manager.list_available_indexes()
+        
+        # Add model configuration information to each index
+        from model_factory import AVAILABLE_MODELS
+        
+        # Index to model mapping (same as in preview endpoint)
+        index_model_mapping = {
+            'image_embeddings': ['dinov2-base'],
+            'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
+            'dinov2_large_test': ['dinov2-large'],
+            'dinov2_giant_test': ['dinov2-giant'],
+            'siglip_test': ['siglip-so400m'],
+            'eva02_test': ['eva02-large'],
+        }
+        
+        # Enhance each index with model configuration info
+        enhanced_indexes = []
+        for index in indexes:
+            index_name = index.get('name', '')
+            model_configs = index_model_mapping.get(index_name, ['dinov2-base'])
+            
+            # Build model info
+            model_details = []
+            for model_key in model_configs:
+                if model_key in AVAILABLE_MODELS:
+                    config = AVAILABLE_MODELS[model_key]
+                    model_details.append({
+                        "key": model_key,
+                        "type": config.model_type,
+                        "feature_dim": config.feature_dim,
+                        "description": config.description
+                    })
+            
+            # Add model configuration to index info
+            enhanced_index = {
+                **index,
+                "model_configs": model_configs,
+                "model_details": model_details,
+                "model_summary": " + ".join([f"{m['key']}" for m in model_details]),
+                "fusion_method": "ensemble" if len(model_configs) > 1 else "single"
+            }
+            enhanced_indexes.append(enhanced_index)
+        
         return {
-            "indexes": indexes,
+            "indexes": enhanced_indexes,
             "current_index": index_manager.current_index,
-            "count": len(indexes)
+            "count": len(enhanced_indexes)
         }
     except Exception as e:
         logger.error(f"Error listing indexes: {e}")

@@ -19,16 +19,18 @@ logger = logging.getLogger(__name__)
 @dataclass
 class SearchConfig:
     """Configuration for enhanced similarity search."""
-    use_ensemble: bool = True
+    # New model factory (recommended, enabled by default)
+    use_configurable_models: bool = True  # Use new model factory (default)
+    model_configs: List[str] = field(default_factory=list)  # e.g., ['dinov2-large', 'clip-base']
+    # Legacy ensemble (for backward compatibility)
+    use_ensemble: bool = False  # Legacy ensemble (disabled by default)
     ensemble_models: List[str] = field(default_factory=lambda: ["dinov2", "clip"])
+    # Common settings
     similarity_metric: str = "weighted"  # cosine, euclidean, weighted
     enable_category_boost: bool = True
     enable_reranking: bool = True
     feature_fusion: str = "weighted_concat"
     min_quality_score: float = 0.1
-    # New fields for configurable models
-    use_configurable_models: bool = False  # Use new model factory
-    model_configs: List[str] = field(default_factory=list)  # e.g., ['dinov2-large', 'clip-base']
 
 class EnhancedSimilaritySearchEngine:
     """
@@ -562,10 +564,9 @@ class EnhancedSimilaritySearchEngine:
 
 # Example usage
 if __name__ == "__main__":
-    # Test enhanced similarity search
+    # Test enhanced similarity search with new model factory
     config = SearchConfig(
-        use_ensemble=True,
-        ensemble_models=['dinov2', 'clip'],
+        use_configurable_models=True,  # Use new model factory (default)
         similarity_metric='weighted',
         enable_category_boost=True,
         enable_reranking=True

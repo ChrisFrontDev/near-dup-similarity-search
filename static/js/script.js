@@ -595,6 +595,12 @@ function initializeIndexManagement() {
     if (createIndexBtn) {
         createIndexBtn.addEventListener('click', createNewIndex);
     }
+    
+    // Add real-time model config preview
+    const newIndexNameInput = document.getElementById('newIndexName');
+    if (newIndexNameInput) {
+        newIndexNameInput.addEventListener('input', previewModelConfigForIndex);
+    }
 }
 
 // Show index selector dropdown (for header)
@@ -605,9 +611,10 @@ function showIndexSelectorDropdown() {
         return;
     }
     
-    const options = availableIndexes.map(idx => 
-        `<option value="${idx.name}" ${idx.is_current ? 'selected' : ''}>${idx.name} (${idx.document_count} docs)</option>`
-    ).join('');
+    const options = availableIndexes.map(idx => {
+        const modelInfo = idx.model_summary ? ` • ${idx.model_summary}` : '';
+        return `<option value="${idx.name}" ${idx.is_current ? 'selected' : ''}>${idx.name} (${idx.document_count} docs, ${idx.feature_dimension}D${modelInfo})</option>`;
+    }).join('');
     
     const dropdown = document.createElement('select');
     dropdown.className = 'absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg z-50';
@@ -670,6 +677,84 @@ async function loadAvailableIndexes(showMessage = false) {
     }
 }
 
+// Preview model configuration for index name
+async function previewModelConfigForIndex() {
+    const nameInput = document.getElementById('newIndexName');
+    const indexName = nameInput?.value.trim();
+    
+    // Clear preview if no name
+    if (!indexName) {
+        clearModelConfigPreview();
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/models/preview?index_name=${encodeURIComponent(indexName)}`);
+        const preview = await response.json();
+        
+        if (response.ok) {
+            displayModelConfigPreview(preview);
+        } else {
+            clearModelConfigPreview();
+        }
+    } catch (error) {
+        console.error('Error previewing model config:', error);
+        clearModelConfigPreview();
+    }
+}
+
+// Display model configuration preview
+function displayModelConfigPreview(preview) {
+    let previewContainer = document.getElementById('modelConfigPreview');
+    
+    // Create preview container if it doesn't exist
+    if (!previewContainer) {
+        previewContainer = document.createElement('div');
+        previewContainer.id = 'modelConfigPreview';
+        previewContainer.className = 'mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg';
+        
+        // Insert after the index name input
+        const nameInput = document.getElementById('newIndexName');
+        if (nameInput && nameInput.parentNode) {
+            nameInput.parentNode.appendChild(previewContainer);
+        }
+    }
+    
+    // Build preview content
+    const modelList = preview.model_details.map(model => 
+        `<span class="inline-block bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs mr-1 mb-1">
+            ${model.key} (${model.feature_dim}D)
+        </span>`
+    ).join('');
+    
+    previewContainer.innerHTML = `
+        <div class="text-sm">
+            <div class="font-medium text-blue-800 mb-2">
+                <i class="fas fa-preview mr-1"></i>
+                Model Configuration Preview
+            </div>
+            <div class="mb-2">
+                <strong>Models:</strong> ${modelList}
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs text-blue-700">
+                <div><strong>Total Dimension:</strong> ${preview.total_dimension}D</div>
+                <div><strong>Fusion:</strong> ${preview.fusion_method}</div>
+            </div>
+            <div class="mt-2 text-xs text-blue-600 italic">
+                ${preview.recommendation}
+            </div>
+        </div>
+    `;
+}
+
+// Clear model configuration preview
+function clearModelConfigPreview() {
+    const previewContainer = document.getElementById('modelConfigPreview');
+    if (previewContainer) {
+        previewContainer.remove();
+    }
+}
+
 // Update index displays
 function updateIndexDisplays() {
     const currentIndexElement = document.getElementById('currentIndex');
@@ -699,7 +784,16 @@ function updateIndexDropdown() {
         availableIndexes.forEach(idx => {
             const option = document.createElement('option');
             option.value = idx.name;
-            option.textContent = `${idx.name} (${idx.document_count} docs, ${idx.feature_dimension}D)`;
+            
+            // Include model information in dropdown text
+            let modelInfo = '';
+            if (idx.model_summary) {
+                modelInfo = ` • ${idx.model_summary}`;
+            }
+            
+            option.textContent = `${idx.name} (${idx.document_count} docs, ${idx.feature_dimension}D${modelInfo})`;
+            option.title = `Model Configuration: ${idx.model_summary || 'Unknown'} | ${idx.fusion_method === 'ensemble' ? 'Multi-model ensemble' : 'Single model'}`;
+            
             if (idx.is_current) {
                 option.selected = true;
                 dropdown.insertBefore(option, dropdown.firstChild);
@@ -729,6 +823,31 @@ function updateAllIndexesList() {
         const healthColor = idx.health === 'green' ? 'text-green-500' : 
                            idx.health === 'yellow' ? 'text-yellow-500' : 'text-red-500';
         
+        // Build model configuration display
+        let modelConfigHtml = '';
+        if (idx.model_configs && idx.model_details) {
+            const modelTags = idx.model_details.map(model => 
+                `<span class="inline-block bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs mr-1 mb-1">
+                    ${model.key} (${model.feature_dim}D)
+                </span>`
+            ).join('');
+            
+            modelConfigHtml = `
+                <div class="mt-3 pt-3 border-t border-gray-200">
+                    <div class="text-sm text-gray-600 mb-2">
+                        <i class="fas fa-cogs mr-1"></i>
+                        Model Configuration:
+                    </div>
+                    <div class="flex flex-wrap gap-1">
+                        ${modelTags}
+                    </div>
+                    <div class="text-xs text-gray-500 mt-1">
+                        ${idx.fusion_method === 'ensemble' ? 'Multi-model ensemble' : 'Single model'} • ${idx.model_summary}
+                    </div>
+                </div>
+            `;
+        }
+        
         indexItem.innerHTML = `
             <div class="flex items-center justify-between mb-2">
                 <h4 class="font-medium text-gray-800 flex items-center gap-2">
@@ -755,6 +874,7 @@ function updateAllIndexesList() {
                     <span class="font-medium">${idx.feature_dimension}D</span>
                 </div>
             </div>
+            ${modelConfigHtml}
             ${!idx.is_current ? `
                 <div class="mt-3">
                     <button onclick="switchIndex('${idx.name}')" class="bg-primary text-white px-3 py-1 rounded text-sm hover:bg-primary/80 transition-colors">
@@ -788,6 +908,7 @@ function updateCurrentIndexInfo(info) {
     const docsElement = document.getElementById('currentIndexDocs');
     const dimElement = document.getElementById('currentIndexDim');
     const sizeElement = document.getElementById('currentIndexSize');
+    const modelsElement = document.getElementById('currentIndexModels');
     
     if (info && info.exists) {
         if (nameElement) nameElement.textContent = info.name || 'Unknown';
@@ -798,11 +919,35 @@ function updateCurrentIndexInfo(info) {
             dimElement.textContent = dimension + 'D';
         }
         if (sizeElement) sizeElement.textContent = formatBytes(info.size_in_bytes || 0);
+        
+        // Update model configuration info
+        if (modelsElement) {
+            const currentIndex = availableIndexes.find(idx => idx.is_current);
+            if (currentIndex && currentIndex.model_details) {
+                const modelTags = currentIndex.model_details.map(model => 
+                    `<span class="inline-block bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs mr-1 mb-1">
+                        ${model.key} (${model.feature_dim}D)
+                    </span>`
+                ).join('');
+                
+                modelsElement.innerHTML = `
+                    <div class="flex flex-wrap gap-1 mb-1">
+                        ${modelTags}
+                    </div>
+                    <div class="text-xs text-gray-500">
+                        ${currentIndex.fusion_method === 'ensemble' ? 'Multi-model ensemble' : 'Single model'}
+                    </div>
+                `;
+            } else {
+                modelsElement.textContent = 'Model info not available';
+            }
+        }
     } else {
         if (nameElement) nameElement.textContent = 'No index selected';
         if (docsElement) docsElement.textContent = '0';
         if (dimElement) dimElement.textContent = '-';
         if (sizeElement) sizeElement.textContent = '0 Bytes';
+        if (modelsElement) modelsElement.textContent = '-';
     }
 }
 
