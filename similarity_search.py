@@ -294,7 +294,8 @@ class EnhancedSimilaritySearchEngine:
             # Final filtering and selection
             final_results = [
                 r for r in enhanced_results[:k] 
-                if r.get('enhanced_score', r['score']) >= min_score
+                if (r.get('enhanced_score', r['score']) >= min_score and 
+                    r.get('enhanced_score', r['score']) >= self.config.min_quality_score)
             ]
             
             search_time = time.time() - start_time
