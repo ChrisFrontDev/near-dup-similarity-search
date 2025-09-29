@@ -62,15 +62,15 @@ class IndexManager:
             json.dump(config, f, indent=2)
         logger.info(f"Saved config with current index: {self.current_index}")
     
-    def list_available_indexes(self, pattern: str = "image_*") -> List[Dict[str, Any]]:
+    def list_available_indexes(self, pattern: str = "*") -> List[Dict[str, Any]]:
         """
         List all available indexes matching pattern.
         
         Args:
-            pattern: Elasticsearch index pattern (default: image_*)
+            pattern: Elasticsearch index pattern (default: * for all indexes)
             
         Returns:
-            List of index information dictionaries
+            List of index information dictionaries (excludes system indexes starting with '.')
         """
         try:
             # Get all indexes matching pattern
@@ -88,6 +88,10 @@ class IndexManager:
             detailed_indexes = []
             for idx_info in indexes_response:
                 index_name = idx_info['index']
+                
+                # Skip system indexes (starting with '.')
+                if index_name.startswith('.'):
+                    continue
                 
                 try:
                     # Get mapping info to determine feature dimension
