@@ -519,6 +519,11 @@ class EnhancedSimilaritySearchEngine:
             if doc['id'] in processed:
                 continue
             
+            # Check if doc has required fields
+            if 'image_path' not in doc or 'features' not in doc:
+                logger.warning(f"Document {doc.get('id', 'unknown')} missing required fields, skipping")
+                continue
+            
             # Search for similar images using enhanced features
             # Use unlimited results if max_results_per_image is None, otherwise use the specified limit
             # Cap at 1000 to avoid Elasticsearch num_candidates limit issues
@@ -538,7 +543,7 @@ class EnhancedSimilaritySearchEngine:
                 # Mark all as processed
                 processed.add(doc['id'])
                 for sim in similar:
-                    processed.add(sim['id'])
+                    processed.add(sim.get('id', sim.get('_id', 'unknown')))
         
         logger.info(f"Found {len(duplicates)} potential duplicate groups using enhanced features")
         return duplicates
@@ -569,11 +574,17 @@ class EnhancedSimilaritySearchEngine:
         
         # Process initial batch
         for hit in response['hits']['hits']:
+            source = hit['_source']
+            # Skip documents that don't have required fields
+            if 'image_path' not in source or 'features' not in source:
+                logger.warning(f"Document {hit['_id']} missing required fields, skipping")
+                continue
+                
             docs.append({
                 'id': hit['_id'],
-                'image_path': hit['_source']['image_path'],
-                'features': hit['_source']['features'],
-                'metadata': hit['_source'].get('metadata', {}),
+                'image_path': source['image_path'],
+                'features': source['features'],
+                'metadata': source.get('metadata', {}),
                 'enhanced': True  # Mark as enhanced feature
             })
         
@@ -585,11 +596,17 @@ class EnhancedSimilaritySearchEngine:
             )
             
             for hit in response['hits']['hits']:
+                source = hit['_source']
+                # Skip documents that don't have required fields
+                if 'image_path' not in source or 'features' not in source:
+                    logger.warning(f"Document {hit['_id']} missing required fields, skipping")
+                    continue
+                    
                 docs.append({
                     'id': hit['_id'],
-                    'image_path': hit['_source']['image_path'],
-                    'features': hit['_source']['features'],
-                    'metadata': hit['_source'].get('metadata', {}),
+                    'image_path': source['image_path'],
+                    'features': source['features'],
+                    'metadata': source.get('metadata', {}),
                     'enhanced': True
                 })
         

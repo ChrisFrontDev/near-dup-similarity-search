@@ -49,9 +49,9 @@ def main():
         if response and response not in ['y', 'yes']:
             print("👋 Demo cancelled by user")
             return
-    except KeyboardInterrupt:
-        print("\n👋 Demo cancelled by user")
-        return
+    except (KeyboardInterrupt, EOFError):
+        print("\n🤖 Running in non-interactive mode...")
+        response = 'y'
     
     print_step("1", "Starting Quick Comprehensive Test")
     
