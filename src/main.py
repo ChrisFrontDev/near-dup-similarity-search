@@ -474,8 +474,11 @@ async def preview_model_config_for_index(index_name: str = Query(..., descriptio
         # NO MORE HARDCODED FALLBACKS - Use dynamic detection
         model_configs = index_model_mapping.get(index_name)
         if not model_configs:
-            from model_factory import _detect_models_from_index_name
-            model_configs = _detect_models_from_index_name(index_name)
+            # NO MORE STUPID GUESSING! Return error for missing config
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Index '{index_name}' has no model configuration. Create it properly with explicit model_configs."
+            )
         
         # Build detailed info about each model
         model_details = []
@@ -575,10 +578,9 @@ async def list_indexes():
             # Use the dynamic approach - get saved mapping or detect from name
             model_configs = index_model_mapping.get(index_name)
             if not model_configs:
-                # If no mapping exists, detect models from index name pattern
-                from model_factory import _detect_models_from_index_name
-                model_configs = _detect_models_from_index_name(index_name)
-                logger.warning(f"No saved mapping for index '{index_name}', detected: {model_configs}")
+                # NO GUESSING! Mark as missing configuration
+                model_configs = ["MISSING_CONFIG"]
+                logger.error(f"Index '{index_name}' has no model configuration!")
             
             # Build model info
             model_details = []

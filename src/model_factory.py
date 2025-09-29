@@ -342,12 +342,10 @@ def create_feature_extractor_for_index(index_name: str, device: str = 'cpu') -> 
         model_configs = index_model_mapping[index_name]
         logger.info(f"Creating feature extractor for index '{index_name}' with saved models: {model_configs}")
     else:
-        # Smart fallback: try to detect model from index name patterns
-        model_configs = _detect_models_from_index_name(index_name)
-        logger.warning(f"No saved mapping for index '{index_name}', using detected models: {model_configs}")
-        
-        # Auto-save the detected mapping for future use
-        store_index_model_mapping(index_name, model_configs)
+        # NO MORE GUESSING! Require explicit model configuration
+        error_msg = f"Index '{index_name}' has no saved model configuration. Please create the index properly with explicit model_configs."
+        logger.error(error_msg)
+        raise ValueError(error_msg)
     
     return ConfigurableFeatureExtractor(
         model_configs=model_configs,
@@ -381,35 +379,7 @@ def calculate_feature_dimension(model_configs: List[str]) -> int:
     return total_dim
 
 
-def _detect_models_from_index_name(index_name: str) -> List[str]:
-    """
-    Smart fallback: detect likely models from index name patterns.
-    This handles legacy indexes or manually created ones.
-    """
-    name_lower = index_name.lower()
-    
-    # Pattern matching for different model types
-    if 'siglip' in name_lower:
-        return ['siglip-so400m']  # Default to best SigLIP variant
-    elif 'eva02' in name_lower:
-        return ['eva02-large']
-    elif 'dinov2' in name_lower:
-        if 'giant' in name_lower:
-            return ['dinov2-giant']
-        elif 'large' in name_lower:
-            return ['dinov2-large']
-        elif 'small' in name_lower:
-            return ['dinov2-small']
-        else:
-            return ['dinov2-base']  # Default DINOv2
-    elif 'ensemble' in name_lower or 'enhanced' in name_lower:
-        return ['dinov2-base', 'clip-base']  # Default ensemble
-    elif 'clip' in name_lower:
-        return ['clip-base']
-    else:
-        # Ultimate fallback for unknown patterns
-        logger.warning(f"Could not detect model type from index name '{index_name}', defaulting to dinov2-base")
-        return ['dinov2-base']
+# DELETED: No more stupid model name guessing!
 
 
 def store_index_model_mapping(index_name: str, model_configs: List[str]):
