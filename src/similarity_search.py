@@ -137,22 +137,7 @@ class EnhancedSimilaritySearchEngine:
                 'feature_dimension': len(features)
             })
             
-            # Enhanced duplicate checking with multiple similarity metrics
-            if check_for_duplicates:
-                logger.info(f"   🔍 Checking for duplicates with threshold {similarity_threshold}...")
-                duplicates = self._find_duplicates_enhanced(
-                    features, similarity_threshold, str(image_path)
-                )
-                if duplicates:
-                    best_match = duplicates[0]
-                    logger.info(f"   ❌ Duplicate found: {best_match.get('image_name', 'Unknown')} (score: {best_match.get('score', 0):.3f})")
-                    return None
-                else:
-                    logger.info(f"   ✅ No duplicates found")
-            else:
-                logger.info(f"   ⏭️ Skipping duplicate check as requested")
-            
-            # Add to index
+            # Add to index first
             logger.info(f"   💾 Adding to index {self.vector_store.index_name}...")
             doc_id = self.vector_store.add_image_features(
                 str(image_path), 
@@ -160,6 +145,29 @@ class EnhancedSimilaritySearchEngine:
                 enhanced_metadata
             )
             
+            # Enhanced duplicate checking with multiple similarity metrics
+            if check_for_duplicates:
+                logger.info(f"   🔍 Checking for duplicates with threshold {similarity_threshold}...")
+                duplicates = self._find_duplicates_enhanced(
+                    features, similarity_threshold, str(image_path)
+                )
+                # Filter out the document we just added
+                duplicates = [d for d in duplicates if d.get('image_path') != str(image_path)]
+                if duplicates:
+                    best_match = duplicates[0]
+                    logger.info(f"   ❌ Duplicate found: {best_match.get('image_name', 'Unknown')} (score: {best_match.get('score', 0):.3f})")
+                    # Delete the document we just added since it's a duplicate
+                    try:
+                        self.vector_store.es.delete(index=self.vector_store.index_name, id=doc_id, refresh=True)
+                        logger.info(f"   🗑️ Removed duplicate document {doc_id}")
+                    except Exception as e:
+                        logger.warning(f"   ⚠️ Could not remove duplicate document: {e}")
+                    return None
+                else:
+                    logger.info(f"   ✅ No duplicates found")
+            else:
+                logger.info(f"   ⏭️ Skipping duplicate check as requested")
+                
             total_time = time.time() - start_time
             logger.info(f"   🎉 Successfully added {image_path.name} with ID {doc_id} in {total_time:.3f}s")
             return doc_id

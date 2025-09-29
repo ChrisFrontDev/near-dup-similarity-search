@@ -131,7 +131,7 @@ class ElasticsearchVectorStore:
             "timestamp": datetime.now().isoformat()
         }
         
-        result = self.es.index(index=self.index_name, body=doc)
+        result = self.es.index(index=self.index_name, body=doc, refresh=True)
         doc_id = result['_id']
         
         logger.debug(f"Added features for {image_path} with ID {doc_id}")
