@@ -927,13 +927,18 @@ function updateAllIndexesList() {
                 </div>
             </div>
             ${modelConfigHtml}
-            ${!idx.is_current ? `
-                <div class="mt-3">
-                    <button onclick="switchIndex('${idx.name}')" class="bg-primary text-white px-3 py-1 rounded text-sm hover:bg-primary/80 transition-colors">
+            <div class="mt-3 flex gap-2">
+                ${!idx.is_current ? `
+                    <button onclick="switchIndex('${idx.name}')" class="bg-primary text-white px-3 py-1 rounded text-sm hover:bg-primary/80 transition-colors flex items-center gap-1">
+                        <i class="fas fa-exchange-alt"></i>
                         Switch to this index
                     </button>
-                </div>
-            ` : ''}
+                ` : ''}
+                <button onclick="deleteIndex('${idx.name}')" class="bg-red-500 text-white px-3 py-1 rounded text-sm hover:bg-red-600 transition-colors flex items-center gap-1">
+                    <i class="fas fa-trash"></i>
+                    Delete
+                </button>
+            </div>
         `;
         
         listElement.appendChild(indexItem);
@@ -1140,6 +1145,64 @@ function getSelectedModels() {
     }
     
     return [];
+}
+
+// Delete an index with confirmation
+async function deleteIndex(indexName) {
+    // Show confirmation dialog
+    const confirmed = confirm(
+        `⚠️ Are you sure you want to delete the index "${indexName}"?\n\n` +
+        `This action cannot be undone and will permanently remove:\n` +
+        `• All indexed images and embeddings\n` +
+        `• All search history for this index\n` +
+        `• All associated metadata\n\n` +
+        `Click OK to proceed with deletion.`
+    );
+    
+    if (!confirmed) {
+        return;
+    }
+    
+    // Additional confirmation by typing DELETE
+    const confirmText = prompt(
+        `Please type "DELETE" to confirm deletion of index "${indexName}":`,
+        ""
+    );
+    
+    if (confirmText !== "DELETE") {
+        showToast('Deletion cancelled - confirmation text did not match', 'warning');
+        return;
+    }
+    
+    showLoading(`Deleting index: ${indexName}...`);
+    
+    try {
+        const response = await fetch(`/indexes/${encodeURIComponent(indexName)}?confirm=true`, {
+            method: 'DELETE',
+        });
+        
+        const result = await response.json();
+        
+        if (response.ok) {
+            showToast(`Successfully deleted index: ${indexName}`, 'success');
+            
+            // Reload indexes to reflect the deletion
+            await loadAvailableIndexes();
+            
+            // If we deleted the current index, reload current index info
+            if (currentIndex === indexName) {
+                await loadCurrentIndexInfo();
+            }
+            
+        } else {
+            throw new Error(result.detail || 'Failed to delete index');
+        }
+    } catch (error) {
+        console.error('Error deleting index:', error);
+        showToast('Failed to delete index: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
 }
 
 // Reset model selection form
