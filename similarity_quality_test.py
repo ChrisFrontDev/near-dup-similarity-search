@@ -42,7 +42,7 @@ class SimilarityQualityTester:
         logger.info("Loading enhanced configurable model engine...")
         config = SearchConfig(
             use_configurable_models=True,  # Use new model factory
-            model_configs=['dinov2-base', 'clip-base'],  # Equivalent to old ensemble
+            # NO hardcoded model configs - let system detect dynamically
             use_ensemble=False,  # Disable legacy ensemble
             similarity_metric='weighted',
             enable_category_boost=True,

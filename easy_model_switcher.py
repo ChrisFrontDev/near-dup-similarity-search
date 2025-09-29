@@ -87,35 +87,52 @@ def show_available_configurations():
     for key, config in models.items():
         print(f"  {key:<20} {config.feature_dim:>4}D - {config.description}")
     
-    print("\n📋 INDEX-TO-MODEL MAPPING")
+    print("\n📋 DYNAMIC INDEX-TO-MODEL MAPPING")
     print("=" * 50)
     
-    index_mappings = {
-        'image_embeddings': ['dinov2-base'],
-        'image_embeddings_enhanced': ['dinov2-base', 'clip-base'], 
-        'dinov2_large_test': ['dinov2-large'],
-        'dinov2_giant_test': ['dinov2-giant'],
-        'siglip_test': ['siglip-so400m'],
-        'eva02_test': ['eva02-large'],
-    }
+    # Load dynamic mappings from JSON file instead of hardcoded dict
+    from model_factory import index_model_mapping
     
-    for index_name, model_configs in index_mappings.items():
-        total_dim = sum(models[model].feature_dim for model in model_configs if model in models)
-        print(f"  {index_name:<25} → {model_configs} ({total_dim}D)")
+    if not index_model_mapping:
+        print("  No dynamic mappings currently loaded.")
+        print("  Mappings are created automatically when indexes are created or accessed.")
+    else:
+        for index_name, model_configs in index_model_mapping.items():
+            total_dim = sum(models[model].feature_dim for model in model_configs if model in models)
+            print(f"  {index_name:<25} → {model_configs} ({total_dim}D)")
 
 def quick_comparison_test():
     """
     Quick comparison test between different model configurations.
+    Uses dynamic available model types instead of hardcoded configs.
     """
     print("🚀 QUICK MODEL COMPARISON")
     print("=" * 40)
     
-    test_configs = [
-        ('DINOv2 Base', ['dinov2-base'], 'dinov2_base_test'),
-        ('DINOv2 Large', ['dinov2-large'], 'dinov2_large_test'),
-        ('DINOv2 Giant', ['dinov2-giant'], 'dinov2_giant_test'),
-        ('SigLIP SO400M', ['siglip-so400m'], 'siglip_test'),
-    ]
+    # Generate test configs dynamically from available models
+    from model_factory import AVAILABLE_MODELS
+    
+    test_configs = []
+    model_types = {}
+    
+    # Group models by type
+    for model_key, config in AVAILABLE_MODELS.items():
+        model_type = config.model_type
+        if model_type not in model_types:
+            model_types[model_type] = []
+        model_types[model_type].append((model_key, config))
+    
+    # Create test configs for each model type (pick one representative)
+    for model_type, models in model_types.items():
+        # Pick the largest variant for testing
+        best_model = max(models, key=lambda x: x[1].feature_dim)
+        model_key, config = best_model
+        
+        test_configs.append((
+            f"{config.model_type.upper()} ({model_key})",
+            [model_key], 
+            f"test_{model_type}_{model_key.replace('-', '_')}"
+        ))
     
     results = {}
     

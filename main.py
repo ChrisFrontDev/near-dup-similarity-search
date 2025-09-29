@@ -47,6 +47,22 @@ index_manager: Optional[IndexManager] = None
 upload_dir = Path(settings.upload_dir)
 upload_dir.mkdir(exist_ok=True)
 
+def _get_dynamic_model_info():
+    """Generate dynamic model info from available models instead of hardcoded."""
+    from model_factory import AVAILABLE_MODELS
+    
+    model_info = {}
+    for model_key, config in AVAILABLE_MODELS.items():
+        model_type = config.model_type
+        if model_type not in model_info:
+            model_info[model_type] = []
+        
+        # Extract variant name from model key
+        variant = model_key.replace(f"{model_type}-", "")
+        model_info[model_type].append(f"{variant} ({config.feature_dim}D)")
+    
+    return model_info
+
 # Mount static files
 app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
 app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
@@ -73,8 +89,18 @@ async def startup_event():
             feature_fusion='weighted_concat'
         )
         
-        # Use current index from manager, or default
-        current_index = index_manager.current_index or "image_embeddings_enhanced"
+        # Use current index from manager, or detect from available indexes
+        current_index = index_manager.current_index
+        if not current_index:
+            # No current index set - pick the first available index dynamically
+            available_indexes = index_manager.list_available_indexes()
+            if available_indexes:
+                current_index = available_indexes[0].get('name', 'default_index')
+                logger.warning(f"No current index set, using first available: {current_index}")
+            else:
+                # No indexes exist - use a safe default that will be auto-detected
+                current_index = "auto_created_default"
+                logger.warning("No indexes exist, will create default index automatically")
         
         enhanced_search_engine = EnhancedSimilaritySearchEngine(
             search_config=config,
@@ -127,12 +153,7 @@ async def api_info():
             "Smart result re-ranking",
             "Dynamic index management"
         ],
-        "models": {
-            "dinov2": ["small (384D)", "base (768D)", "large (1024D)", "giant (1536D)"],
-            "clip": ["base (768D)", "large (768D)"],
-            "siglip": ["base (768D)", "so400m (1152D)"],
-            "eva02": ["large (1024D)"]
-        },
+        "models": _get_dynamic_model_info(),
         "capabilities": {
             "configurable_models": True,
             "ensemble_support": True,
@@ -450,7 +471,11 @@ async def preview_model_config_for_index(index_name: str = Query(..., descriptio
         from model_factory import create_feature_extractor_for_index, AVAILABLE_MODELS, index_model_mapping
         
         # Get model configs for this index (or default)
-        model_configs = index_model_mapping.get(index_name, ['dinov2-base'])
+        # NO MORE HARDCODED FALLBACKS - Use dynamic detection
+        model_configs = index_model_mapping.get(index_name)
+        if not model_configs:
+            from model_factory import _detect_models_from_index_name
+            model_configs = _detect_models_from_index_name(index_name)
         
         # Build detailed info about each model
         model_details = []
@@ -547,13 +572,13 @@ async def list_indexes():
         enhanced_indexes = []
         for index in indexes:
             index_name = index.get('name', '')
-            # Use the new dynamic approach - no more hardcoded fallbacks
-            model_configs = index_model_mapping.get(index_name, [])
+            # Use the dynamic approach - get saved mapping or detect from name
+            model_configs = index_model_mapping.get(index_name)
             if not model_configs:
-                # If no mapping exists, this index may be orphaned or manually created
-                # We'll detect models from the name pattern
+                # If no mapping exists, detect models from index name pattern
                 from model_factory import _detect_models_from_index_name
                 model_configs = _detect_models_from_index_name(index_name)
+                logger.warning(f"No saved mapping for index '{index_name}', detected: {model_configs}")
             
             # Build model info
             model_details = []
