@@ -9,7 +9,7 @@ from typing import List, Dict, Any, Optional, Union, Tuple
 import time
 from dataclasses import dataclass, field
 
-from ensemble_extractor import EnsembleFeatureExtractor, AdvancedSimilarityMetrics, CategoryAwareSearch
+# Removed ensemble_extractor import - legacy system deleted
 from model_factory import ConfigurableFeatureExtractor, create_feature_extractor_for_index
 from elasticsearch_utils import ElasticsearchVectorStore
 from config import settings
@@ -68,26 +68,20 @@ class EnhancedSimilaritySearchEngine:
                     index_name=es_index,
                     device=device
                 )
-        elif self.config.use_ensemble:
-            logger.info("Using legacy ensemble feature extractor")
-            self.feature_extractor = EnsembleFeatureExtractor(
+        else:
+            # Legacy ensemble and DINOv2 extractors have been removed
+            # Fall back to configurable models with DINOv2 base
+            logger.warning("Legacy ensemble/DINOv2 extractors removed, using configurable models fallback")
+            self.feature_extractor = ConfigurableFeatureExtractor(
+                model_configs=['dinov2-base'],
                 device=device,
-                enable_dinov2='dinov2' in (self.config.ensemble_models or ['dinov2', 'clip']),
-                enable_clip='clip' in (self.config.ensemble_models or ['dinov2', 'clip']),
-                # ResNet removed from ensemble
                 feature_fusion=self.config.feature_fusion
             )
-        else:
-            # Fall back to original DINOv2 extractor
-            from dinov2_extractor import DINOv2FeatureExtractor
-            self.feature_extractor = DINOv2FeatureExtractor(device=device)
         
-        # Initialize advanced similarity metrics
-        self.similarity_metrics = AdvancedSimilarityMetrics()
-        
-        # Initialize category-aware search
-        if self.config.enable_category_boost:
-            self.category_search = CategoryAwareSearch()
+        # Advanced similarity metrics and category search removed with ensemble_extractor
+        # These features are now handled directly in the search methods
+        self.similarity_metrics = None  # Legacy component removed
+        self.category_search = None  # Legacy component removed
         
         # Initialize Elasticsearch with enhanced index
         es_config = {
