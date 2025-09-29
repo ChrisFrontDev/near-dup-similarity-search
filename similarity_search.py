@@ -121,11 +121,17 @@ class EnhancedSimilaritySearchEngine:
         start_time = time.time()
         
         try:
+            logger.info(f"🔄 Processing image: {image_path.name}")
+            logger.info(f"   Index: {self.vector_store.index_name}")
+            logger.info(f"   Check duplicates: {check_for_duplicates}")
+            logger.info(f"   Feature extractor: {type(self.feature_extractor).__name__}")
+            
             # Extract enhanced features
+            logger.info(f"   ⚙️ Extracting features...")
             features = self.feature_extractor.extract_features(image_path)
             extraction_time = time.time() - start_time
             
-            logger.debug(f"Feature extraction took {extraction_time:.3f}s for {image_path.name}")
+            logger.info(f"   ✅ Feature extraction successful: {len(features)} dims in {extraction_time:.3f}s")
             
             # Enhanced metadata
             enhanced_metadata = metadata or {}
@@ -133,22 +139,27 @@ class EnhancedSimilaritySearchEngine:
                 'filename': image_path.name,
                 'source_directory': image_path.parent.name,
                 'feature_extraction_time': extraction_time,
-                'extractor_type': 'ensemble' if self.config.use_ensemble else 'dinov2',
+                'extractor_type': 'ensemble' if self.config.use_ensemble else 'configurable_models',
                 'feature_dimension': len(features)
             })
             
             # Enhanced duplicate checking with multiple similarity metrics
             if check_for_duplicates:
+                logger.info(f"   🔍 Checking for duplicates with threshold {similarity_threshold}...")
                 duplicates = self._find_duplicates_enhanced(
                     features, similarity_threshold, str(image_path)
                 )
                 if duplicates:
                     best_match = duplicates[0]
-                    logger.info(f"Enhanced duplicate found for {image_path.name}: "
-                               f"{best_match['image_name']} (score: {best_match['score']:.3f})")
+                    logger.info(f"   ❌ Duplicate found: {best_match.get('image_name', 'Unknown')} (score: {best_match.get('score', 0):.3f})")
                     return None
+                else:
+                    logger.info(f"   ✅ No duplicates found")
+            else:
+                logger.info(f"   ⏭️ Skipping duplicate check as requested")
             
             # Add to index
+            logger.info(f"   💾 Adding to index {self.vector_store.index_name}...")
             doc_id = self.vector_store.add_image_features(
                 str(image_path), 
                 features, 
@@ -156,11 +167,13 @@ class EnhancedSimilaritySearchEngine:
             )
             
             total_time = time.time() - start_time
-            logger.info(f"Added {image_path.name} with enhanced features in {total_time:.3f}s")
+            logger.info(f"   🎉 Successfully added {image_path.name} with ID {doc_id} in {total_time:.3f}s")
             return doc_id
             
         except Exception as e:
-            logger.error(f"Error processing {image_path}: {e}")
+            logger.error(f"❌ EXCEPTION in add_image_enhanced for {image_path.name}: {type(e).__name__}: {e}")
+            import traceback
+            logger.error(f"📍 Full traceback:\n{traceback.format_exc()}")
             return None
 
     def _find_duplicates_enhanced(self, 
