@@ -377,18 +377,7 @@ async def get_available_models():
 async def preview_model_config_for_index(index_name: str = Query(..., description="Index name to preview model configuration")):
     """Preview which model configuration will be used for a specific index name."""
     try:
-        from model_factory import create_feature_extractor_for_index, AVAILABLE_MODELS
-        
-        # Get the model configuration that would be used for this index
-        # We'll use the same logic as create_feature_extractor_for_index but just return the info
-        index_model_mapping = {
-            'image_embeddings': ['dinov2-base'],
-            'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
-            'dinov2_large_test': ['dinov2-large'],
-            'dinov2_giant_test': ['dinov2-giant'],
-            'siglip_test': ['siglip-so400m'],
-            'eva02_test': ['eva02-large'],
-        }
+        from model_factory import create_feature_extractor_for_index, AVAILABLE_MODELS, index_model_mapping
         
         # Get model configs for this index (or default)
         model_configs = index_model_mapping.get(index_name, ['dinov2-base'])
@@ -482,17 +471,7 @@ async def list_indexes():
         indexes = index_manager.list_available_indexes()
         
         # Add model configuration information to each index
-        from model_factory import AVAILABLE_MODELS
-        
-        # Index to model mapping (same as in preview endpoint)
-        index_model_mapping = {
-            'image_embeddings': ['dinov2-base'],
-            'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
-            'dinov2_large_test': ['dinov2-large'],
-            'dinov2_giant_test': ['dinov2-giant'],
-            'siglip_test': ['siglip-so400m'],
-            'eva02_test': ['eva02-large'],
-        }
+        from model_factory import AVAILABLE_MODELS, index_model_mapping
         
         # Enhance each index with model configuration info
         enhanced_indexes = []
@@ -576,21 +555,49 @@ async def switch_index(index_name: str = Form(...)):
 @app.post("/indexes/create")
 async def create_index(
     index_name: str = Form(...),
-    feature_dimension: int = Form(...),
+    model_configs: str = Form(...),
     description: str = Form(None)
 ):
-    """Create a new index."""
+    """Create a new index with specified model configurations."""
     if index_manager is None:
         raise HTTPException(status_code=500, detail="Index manager not initialized")
     
     try:
-        if not index_manager.create_new_index(index_name, feature_dimension, description):
+        # Parse model configurations
+        import json
+        try:
+            model_config_list = json.loads(model_configs)
+            if not isinstance(model_config_list, list) or len(model_config_list) == 0:
+                raise ValueError("model_configs must be a non-empty list")
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=400, detail="Invalid model_configs format. Must be a JSON array.")
+        
+        # Calculate feature dimension based on selected models
+        from model_factory import AVAILABLE_MODELS, calculate_feature_dimension
+        
+        # Validate all models exist
+        for model_key in model_config_list:
+            if model_key not in AVAILABLE_MODELS:
+                raise HTTPException(status_code=400, detail=f"Unknown model: {model_key}")
+        
+        # Calculate total feature dimension
+        total_dimension = calculate_feature_dimension(model_config_list)
+        
+        # Create the index with calculated dimension
+        if not index_manager.create_new_index(index_name, total_dimension, description):
             raise HTTPException(status_code=400, detail=f"Failed to create index: {index_name}")
+        
+        # Store model configuration mapping for this index
+        from model_factory import store_index_model_mapping
+        store_index_model_mapping(index_name, model_config_list)
+        
+        logger.info(f"Created index '{index_name}' with models {model_config_list} (dimension: {total_dimension})")
         
         return {
             "message": f"Successfully created index: {index_name}",
             "index_name": index_name,
-            "feature_dimension": feature_dimension,
+            "model_configs": model_config_list,
+            "feature_dimension": total_dimension,
             "description": description,
             "status": "success"
         }

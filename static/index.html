@@ -329,24 +329,74 @@
                         <i class="fas fa-plus text-primary"></i>
                         Create New Index
                     </h3>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-2">Index Name</label>
-                            <input type="text" id="newIndexName" placeholder="e.g. portraits_optimized" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Model Configuration</label>
-                            <select id="newIndexDimension" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
-                                <option value="384">384D - DINOv2 Small (Fastest)</option>
-                                <option value="768" selected>768D - DINOv2 Base or CLIP (Balanced)</option>
-                                <option value="1024">1024D - DINOv2 Large or EVA-02 (High Quality)</option>
-                                <option value="1152">1152D - SigLIP SO400M (Fine-grained Similarity)</option>
-                                <option value="1536">1536D - DINOv2 Giant or Multi-model Ensemble (Max Quality)</option>
-                            </select>
+                            <input type="text" id="newIndexName" placeholder="e.g. siglip_portraits" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-2">Description</label>
                             <input type="text" id="newIndexDescription" placeholder="Optional description" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
+                        </div>
+                    </div>
+                    
+                    <!-- Model Selection Section -->
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-3">
+                            <i class="fas fa-brain mr-1"></i>
+                            Choose Models for Your Index
+                        </label>
+                        
+                        <!-- Single Model Selection -->
+                        <div class="mb-4">
+                            <div class="flex items-center gap-2 mb-3">
+                                <input type="radio" id="singleModelMode" name="modelMode" value="single" checked class="w-4 h-4 text-primary">
+                                <label for="singleModelMode" class="text-sm font-medium text-gray-700">Single Model (Recommended)</label>
+                            </div>
+                            <select id="singleModelSelect" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
+                                <option value="dinov2-base" selected>DINOv2 Base (768D) - Balanced performance</option>
+                                <option value="dinov2-large">DINOv2 Large (1024D) - High quality</option>
+                                <option value="dinov2-giant">DINOv2 Giant (1536D) - Maximum quality</option>
+                                <option value="clip-base">CLIP Base (768D) - Text-image understanding</option>
+                                <option value="siglip-so400m">SigLIP SO400M (1152D) - Fine-grained similarity</option>
+                                <option value="eva02-large">EVA-02 Large (1024D) - Advanced vision</option>
+                            </select>
+                        </div>
+                        
+                        <!-- Multi-Model Selection -->
+                        <div class="mb-4">
+                            <div class="flex items-center gap-2 mb-3">
+                                <input type="radio" id="multiModelMode" name="modelMode" value="multi" class="w-4 h-4 text-primary">
+                                <label for="multiModelMode" class="text-sm font-medium text-gray-700">Multi-Model Ensemble (Advanced)</label>
+                            </div>
+                            <div id="multiModelOptions" class="grid grid-cols-2 gap-2 opacity-50 disabled">
+                                <label class="flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" value="dinov2-base" class="model-checkbox w-4 h-4 text-primary" disabled>
+                                    <span class="text-sm">DINOv2 Base</span>
+                                </label>
+                                <label class="flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" value="clip-base" class="model-checkbox w-4 h-4 text-primary" disabled>
+                                    <span class="text-sm">CLIP Base</span>
+                                </label>
+                                <label class="flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" value="dinov2-large" class="model-checkbox w-4 h-4 text-primary" disabled>
+                                    <span class="text-sm">DINOv2 Large</span>
+                                </label>
+                                <label class="flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" value="siglip-so400m" class="model-checkbox w-4 h-4 text-primary" disabled>
+                                    <span class="text-sm">SigLIP SO400M</span>
+                                </label>
+                            </div>
+                        </div>
+                        
+                        <!-- Model Info Display -->
+                        <div id="selectedModelInfo" class="mt-3 p-3 bg-blue-50 rounded-lg border border-blue-200">
+                            <div class="text-sm text-blue-800">
+                                <strong>Selected:</strong> <span id="selectedModelText">DINOv2 Base (768D)</span>
+                            </div>
+                            <div class="text-xs text-blue-600 mt-1" id="selectedModelDescription">
+                                Balanced performance suitable for most use cases
+                            </div>
                         </div>
                     </div>
                     <div class="mt-4">

@@ -81,6 +81,17 @@ AVAILABLE_MODELS = {
     )
 }
 
+# Global index to model mapping (can be updated at runtime)
+index_model_mapping = {
+    'image_embeddings': ['dinov2-base'],
+    'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
+    'dinov2_large_test': ['dinov2-large'],
+    'dinov2_giant_test': ['dinov2-giant'],
+    'siglip_test': ['siglip-so400m'],
+    'eva02_test': ['eva02-large'],
+    # Add more mappings as needed
+}
+
 class ConfigurableFeatureExtractor:
     """
     Configurable feature extractor that can use different models
@@ -325,17 +336,7 @@ def create_feature_extractor_for_index(index_name: str, device: str = 'cpu') -> 
     Create a feature extractor based on index name.
     Maps index names to appropriate model configurations.
     """
-    
-    # Index to model mapping
-    index_model_mapping = {
-        'image_embeddings': ['dinov2-base'],
-        'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
-        'dinov2_large_test': ['dinov2-large'],
-        'dinov2_giant_test': ['dinov2-giant'],
-        'siglip_test': ['siglip-so400m'],
-        'eva02_test': ['eva02-large'],
-        # Add more mappings as needed
-    }
+    global index_model_mapping
     
     # Get model config for this index
     model_configs = index_model_mapping.get(index_name, ['dinov2-base'])  # Default fallback
@@ -352,6 +353,85 @@ def create_feature_extractor_for_index(index_name: str, device: str = 'cpu') -> 
 def list_available_models() -> Dict[str, ModelConfig]:
     """Return all available model configurations."""
     return AVAILABLE_MODELS.copy()
+
+
+def calculate_feature_dimension(model_configs: List[str]) -> int:
+    """
+    Calculate the total feature dimension for a list of model configurations.
+    
+    Args:
+        model_configs: List of model configuration keys
+        
+    Returns:
+        Total feature dimension (sum of all model dimensions)
+    """
+    total_dim = 0
+    for model_key in model_configs:
+        if model_key in AVAILABLE_MODELS:
+            total_dim += AVAILABLE_MODELS[model_key].feature_dim
+        else:
+            raise ValueError(f"Unknown model configuration: {model_key}")
+    
+    return total_dim
+
+
+def store_index_model_mapping(index_name: str, model_configs: List[str]):
+    """
+    Store the model configuration mapping for an index.
+    This updates the global index_model_mapping dictionary and persists to file.
+    
+    Args:
+        index_name: Name of the index
+        model_configs: List of model configuration keys
+    """
+    global index_model_mapping
+    
+    # Update the mapping in memory
+    index_model_mapping[index_name] = model_configs
+    
+    # Persist to file
+    _save_index_mappings()
+    
+    logger.info(f"Stored model mapping: {index_name} -> {model_configs}")
+
+
+def _save_index_mappings():
+    """Save index model mappings to file for persistence."""
+    import json
+    from pathlib import Path
+    
+    mappings_file = Path('index_model_mappings.json')
+    try:
+        with open(mappings_file, 'w') as f:
+            json.dump(index_model_mapping, f, indent=2)
+        logger.info(f"Saved {len(index_model_mapping)} model mappings to {mappings_file}")
+    except Exception as e:
+        logger.error(f"Failed to save model mappings: {e}")
+
+
+def _load_index_mappings():
+    """Load index model mappings from file."""
+    import json
+    from pathlib import Path
+    global index_model_mapping
+    
+    mappings_file = Path('index_model_mappings.json')
+    if mappings_file.exists():
+        try:
+            with open(mappings_file, 'r') as f:
+                saved_mappings = json.load(f)
+            
+            # Update global mapping with saved mappings
+            index_model_mapping.update(saved_mappings)
+            logger.info(f"Loaded {len(saved_mappings)} model mappings from {mappings_file}")
+        except Exception as e:
+            logger.error(f"Failed to load model mappings: {e}")
+    else:
+        logger.info("No saved model mappings file found, using defaults")
+
+
+# Load mappings on module import
+_load_index_mappings()
 
 
 if __name__ == "__main__":

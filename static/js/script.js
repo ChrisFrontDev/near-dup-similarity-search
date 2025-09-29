@@ -645,6 +645,9 @@ function initializeIndexManagement() {
         createIndexBtn.addEventListener('click', createNewIndex);
     }
     
+    // Initialize model selection event handlers
+    initializeModelSelection();
+    
     // Add real-time model config preview
     const newIndexNameInput = document.getElementById('newIndexName');
     if (newIndexNameInput) {
@@ -1052,22 +1055,14 @@ async function switchIndex(indexName) {
 // Create new index
 async function createNewIndex() {
     const nameElement = document.getElementById('newIndexName');
-    const dimensionElement = document.getElementById('newIndexDimension');
     const descriptionElement = document.getElementById('newIndexDescription');
     
     const name = nameElement?.value.trim();
-    const dimension = parseInt(dimensionElement?.value);
     const description = descriptionElement?.value.trim();
     
     if (!name) {
         showToast('Please enter an index name', 'warning');
         nameElement?.focus();
-        return;
-    }
-    
-    if (!dimension || isNaN(dimension)) {
-        showToast('Please select a valid feature dimension', 'warning');
-        dimensionElement?.focus();
         return;
     }
     
@@ -1085,12 +1080,19 @@ async function createNewIndex() {
         return;
     }
     
+    // Get selected models
+    const selectedModels = getSelectedModels();
+    if (!selectedModels || selectedModels.length === 0) {
+        showToast('Please select at least one model', 'warning');
+        return;
+    }
+    
     showLoading(`Creating index: ${name}...`);
     
     try {
         const formData = new FormData();
         formData.append('index_name', name);
-        formData.append('feature_dimension', dimension.toString());
+        formData.append('model_configs', JSON.stringify(selectedModels));
         if (description) {
             formData.append('description', description);
         }
@@ -1103,11 +1105,12 @@ async function createNewIndex() {
         const result = await response.json();
         
         if (response.ok) {
-            showToast(`Successfully created index: ${name}`, 'success');
+            showToast(`Successfully created index: ${name} with ${selectedModels.join(', ')}`, 'success');
             
             // Clear form
             if (nameElement) nameElement.value = '';
             if (descriptionElement) descriptionElement.value = '';
+            resetModelSelection();
             
             // Reload indexes
             await loadAvailableIndexes();
@@ -1121,4 +1124,131 @@ async function createNewIndex() {
     } finally {
         hideLoading();
     }
+}
+
+// Get selected models from the create index form
+function getSelectedModels() {
+    const singleMode = document.getElementById('singleModelMode')?.checked;
+    const multiMode = document.getElementById('multiModelMode')?.checked;
+    
+    if (singleMode) {
+        const selectedModel = document.getElementById('singleModelSelect')?.value;
+        return selectedModel ? [selectedModel] : [];
+    } else if (multiMode) {
+        const checkboxes = document.querySelectorAll('.model-checkbox:checked');
+        return Array.from(checkboxes).map(cb => cb.value);
+    }
+    
+    return [];
+}
+
+// Reset model selection form
+function resetModelSelection() {
+    // Reset to single model mode
+    const singleMode = document.getElementById('singleModelMode');
+    if (singleMode) singleMode.checked = true;
+    
+    // Reset single model select to default
+    const singleSelect = document.getElementById('singleModelSelect');
+    if (singleSelect) singleSelect.value = 'dinov2-base';
+    
+    // Uncheck all multi-model checkboxes
+    document.querySelectorAll('.model-checkbox').forEach(cb => cb.checked = false);
+    
+    // Update UI
+    updateModelSelectionUI();
+    updateSelectedModelInfo();
+}
+
+// Update model selection UI based on mode
+function updateModelSelectionUI() {
+    const singleMode = document.getElementById('singleModelMode')?.checked;
+    const multiMode = document.getElementById('multiModelMode')?.checked;
+    const multiOptions = document.getElementById('multiModelOptions');
+    const singleSelect = document.getElementById('singleModelSelect');
+    
+    if (singleMode) {
+        // Enable single model select
+        if (singleSelect) singleSelect.disabled = false;
+        // Disable multi-model options
+        if (multiOptions) {
+            multiOptions.classList.add('opacity-50');
+            multiOptions.querySelectorAll('.model-checkbox').forEach(cb => cb.disabled = true);
+        }
+    } else if (multiMode) {
+        // Disable single model select
+        if (singleSelect) singleSelect.disabled = true;
+        // Enable multi-model options
+        if (multiOptions) {
+            multiOptions.classList.remove('opacity-50');
+            multiOptions.querySelectorAll('.model-checkbox').forEach(cb => cb.disabled = false);
+        }
+    }
+}
+
+// Update selected model information display
+function updateSelectedModelInfo() {
+    const selectedModels = getSelectedModels();
+    const infoText = document.getElementById('selectedModelText');
+    const infoDesc = document.getElementById('selectedModelDescription');
+    
+    if (!infoText || !infoDesc) return;
+    
+    const modelDescriptions = {
+        'dinov2-base': { name: 'DINOv2 Base (768D)', desc: 'Balanced performance suitable for most use cases' },
+        'dinov2-large': { name: 'DINOv2 Large (1024D)', desc: 'High quality features for demanding applications' },
+        'dinov2-giant': { name: 'DINOv2 Giant (1536D)', desc: 'Maximum quality, highest accuracy' },
+        'clip-base': { name: 'CLIP Base (768D)', desc: 'Text-image understanding and cross-modal similarity' },
+        'siglip-so400m': { name: 'SigLIP SO400M (1152D)', desc: 'Fine-grained similarity detection and localization' },
+        'eva02-large': { name: 'EVA-02 Large (1024D)', desc: 'Advanced vision transformer for high-quality features' }
+    };
+    
+    if (selectedModels.length === 0) {
+        infoText.textContent = 'No models selected';
+        infoDesc.textContent = 'Please select at least one model';
+    } else if (selectedModels.length === 1) {
+        const model = modelDescriptions[selectedModels[0]];
+        infoText.textContent = model ? model.name : selectedModels[0];
+        infoDesc.textContent = model ? model.desc : 'Single model configuration';
+    } else {
+        const modelNames = selectedModels.map(m => modelDescriptions[m]?.name || m).join(' + ');
+        infoText.textContent = `${modelNames} (Ensemble)`;
+        infoDesc.textContent = `Multi-model ensemble with ${selectedModels.length} models for enhanced accuracy`;
+    }
+}
+
+// Initialize model selection event handlers
+function initializeModelSelection() {
+    // Radio button event handlers
+    const singleModeRadio = document.getElementById('singleModelMode');
+    const multiModeRadio = document.getElementById('multiModelMode');
+    
+    if (singleModeRadio) {
+        singleModeRadio.addEventListener('change', () => {
+            updateModelSelectionUI();
+            updateSelectedModelInfo();
+        });
+    }
+    
+    if (multiModeRadio) {
+        multiModeRadio.addEventListener('change', () => {
+            updateModelSelectionUI();
+            updateSelectedModelInfo();
+        });
+    }
+    
+    // Single model select change handler
+    const singleModelSelect = document.getElementById('singleModelSelect');
+    if (singleModelSelect) {
+        singleModelSelect.addEventListener('change', updateSelectedModelInfo);
+    }
+    
+    // Multi-model checkbox handlers
+    document.querySelectorAll('.model-checkbox').forEach(checkbox => {
+        checkbox.addEventListener('change', updateSelectedModelInfo);
+    });
+    
+    // Initialize UI state
+    updateModelSelectionUI();
+    updateSelectedModelInfo();
 }
