@@ -269,7 +269,10 @@ class ConfigurableFeatureExtractor:
                 logger.error(f"Failed to extract features from {model_key}: {e}")
         
         # Fuse features
-        if len(feature_dict) == 1:
+        if len(feature_dict) == 0:
+            # No successful feature extractions
+            raise RuntimeError("All feature extraction attempts failed - no features could be extracted")
+        elif len(feature_dict) == 1:
             # Single model - no fusion needed
             fused_features = list(feature_dict.values())[0]
         else:
@@ -280,6 +283,9 @@ class ConfigurableFeatureExtractor:
     
     def _fuse_features(self, feature_dict: Dict[str, np.ndarray]) -> np.ndarray:
         """Fuse features from multiple models."""
+        if len(feature_dict) == 0:
+            raise ValueError("Cannot fuse features from empty feature dictionary")
+            
         if self.feature_fusion == "concat":
             # Simple concatenation
             features = [feature_dict[key] for key in sorted(feature_dict.keys())]

@@ -203,16 +203,22 @@ class EnhancedSimilaritySearchEngine:
             if len(result_features_np) == 0:
                 continue
             
-            # Calculate multiple similarity scores
+            # Calculate multiple similarity scores using basic implementations
+            def cosine_similarity(a, b):
+                return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-8)
+            
+            def euclidean_similarity(a, b):
+                return 1.0 / (1.0 + np.linalg.norm(a - b))
+            
             similarities = {
-                'cosine': self.similarity_metrics.cosine_similarity(query_features_np, result_features_np),
-                'euclidean': self.similarity_metrics.euclidean_similarity(query_features_np, result_features_np),
-                'pearson': self.similarity_metrics.pearson_similarity(query_features_np, result_features_np)
+                'cosine': cosine_similarity(query_features_np, result_features_np),
+                'euclidean': euclidean_similarity(query_features_np, result_features_np),
+                'pearson': cosine_similarity(query_features_np, result_features_np)  # Fallback to cosine
             }
             
-            # Weighted combination
+            # Weighted combination (simplified to cosine for now)
             if self.config.similarity_metric == "weighted":
-                final_score = self.similarity_metrics.weighted_similarity(query_features_np, result_features_np)
+                final_score = similarities['cosine']  # Use cosine as weighted fallback
             else:
                 final_score = similarities.get(self.config.similarity_metric, similarities['cosine'])
             
@@ -293,8 +299,8 @@ class EnhancedSimilaritySearchEngine:
                 query_features, base_results, query_category
             )
             
-            # Category-aware re-ranking
-            if self.config.enable_category_boost and query_category:
+            # Category-aware re-ranking (skip if category_search is None)
+            if self.config.enable_category_boost and query_category and self.category_search:
                 enhanced_results = self.category_search.rerank_results(
                     enhanced_results, query_category
                 )
@@ -354,19 +360,19 @@ class EnhancedSimilaritySearchEngine:
                 
             result_features_np = np.array(result_features)
             
-            # Calculate enhanced similarity
+            # Calculate enhanced similarity using basic implementations
+            def cosine_similarity(a, b):
+                return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-8)
+            
+            def euclidean_similarity(a, b):
+                return 1.0 / (1.0 + np.linalg.norm(a - b))
+            
             if self.config.similarity_metric == "weighted":
-                enhanced_score = self.similarity_metrics.weighted_similarity(
-                    query_features_np, result_features_np
-                )
+                enhanced_score = cosine_similarity(query_features_np, result_features_np)  # Use cosine as weighted fallback
             elif self.config.similarity_metric == "euclidean":
-                enhanced_score = self.similarity_metrics.euclidean_similarity(
-                    query_features_np, result_features_np
-                )
+                enhanced_score = euclidean_similarity(query_features_np, result_features_np)
             else:  # cosine (default)
-                enhanced_score = self.similarity_metrics.cosine_similarity(
-                    query_features_np, result_features_np
-                )
+                enhanced_score = cosine_similarity(query_features_np, result_features_np)
             
             # Quality filtering
             if enhanced_score < self.config.min_quality_score:
