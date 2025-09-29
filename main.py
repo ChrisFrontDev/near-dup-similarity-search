@@ -241,13 +241,29 @@ async def search_similar_images_enhanced(
             else:
                 result['static_url'] = f"/uploads/{image_path.name}"
         
+        # Get current index information for dynamic metadata
+        current_index = enhanced_search_engine.vector_store.index_name
+        from model_factory import index_model_mapping
+        
+        # Generate dynamic metadata based on actual models used
+        model_configs = index_model_mapping.get(current_index, ['unknown'])
+        if len(model_configs) == 1:
+            features_used = model_configs[0]
+            search_type = "single_model"
+        elif len(model_configs) > 1:
+            features_used = " + ".join([config.upper().replace('-', '') for config in model_configs])
+            search_type = "ensemble_models"
+        else:
+            features_used = "Unknown"
+            search_type = "unknown"
+        
         return {
             "query_file": file.filename,
             "results_count": len(results),
             "results": results,
-            "search_type": "enhanced_ensemble",
-            "features_used": "DINOv2 + CLIP",
-            "similarity_metric": "weighted",
+            "search_type": search_type,
+            "features_used": features_used,
+            "similarity_metric": similarity_metric,
             "k_limit": k,
             "unlimited_results": k is None,
             "min_score": min_score
