@@ -330,6 +330,26 @@ python example_usage.py
 5. **Memory Optimization**: Single models use less RAM than ensemble combinations
 6. **Index Strategy**: Create separate indexes for different quality/speed requirements
 
+## Roadmap & Planned Improvements
+
+### Database Migration to SQLite 📋
+
+We're planning to migrate the model mapping storage from JSON files to SQLite for better reliability and performance:
+
+- **🗄️ Migrate model mapping storage** - Move from JSON to SQLite database for better data integrity
+- **🔧 Implement SQLite wrapper** - Create `IndexMappingStore` class with ACID transactions and proper error handling  
+- **🔄 Add migration script** - Preserve existing JSON mappings during the transition
+- **⚙️ Update model factory** - Replace JSON file operations with SQLite database calls
+
+**Benefits when implemented:**
+- ✅ ACID transactions (eliminates corruption risk)
+- ✅ Concurrent read access for better performance
+- ✅ Built-in backup/restore capabilities  
+- ✅ Same simplicity as JSON files
+- ✅ Better data integrity and consistency
+
+This migration will be seamless - existing mappings will be preserved and the API won't change.
+
 ## Development
 
 ### Running Tests
