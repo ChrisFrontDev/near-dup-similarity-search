@@ -99,6 +99,16 @@ class EnhancedSimilaritySearchEngine:
         
         logger.info("Enhanced Similarity Search Engine initialized successfully")
 
+    @staticmethod
+    def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
+        """Calculate cosine similarity between two vectors."""
+        return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-8)
+    
+    @staticmethod
+    def _euclidean_similarity(a: np.ndarray, b: np.ndarray) -> float:
+        """Calculate euclidean similarity between two vectors."""
+        return 1.0 / (1.0 + np.linalg.norm(a - b))
+
     def add_image_enhanced(self, 
                           image_path: Union[str, Path], 
                           metadata: Optional[Dict[str, Any]] = None,
@@ -203,17 +213,11 @@ class EnhancedSimilaritySearchEngine:
             if len(result_features_np) == 0:
                 continue
             
-            # Calculate multiple similarity scores using basic implementations
-            def cosine_similarity(a, b):
-                return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-8)
-            
-            def euclidean_similarity(a, b):
-                return 1.0 / (1.0 + np.linalg.norm(a - b))
-            
+            # Calculate multiple similarity scores using class methods
             similarities = {
-                'cosine': cosine_similarity(query_features_np, result_features_np),
-                'euclidean': euclidean_similarity(query_features_np, result_features_np),
-                'pearson': cosine_similarity(query_features_np, result_features_np)  # Fallback to cosine
+                'cosine': self._cosine_similarity(query_features_np, result_features_np),
+                'euclidean': self._euclidean_similarity(query_features_np, result_features_np),
+                'pearson': self._cosine_similarity(query_features_np, result_features_np)  # Fallback to cosine
             }
             
             # Weighted combination (simplified to cosine for now)
@@ -360,19 +364,13 @@ class EnhancedSimilaritySearchEngine:
                 
             result_features_np = np.array(result_features)
             
-            # Calculate enhanced similarity using basic implementations
-            def cosine_similarity(a, b):
-                return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-8)
-            
-            def euclidean_similarity(a, b):
-                return 1.0 / (1.0 + np.linalg.norm(a - b))
-            
+            # Calculate enhanced similarity using class methods
             if self.config.similarity_metric == "weighted":
-                enhanced_score = cosine_similarity(query_features_np, result_features_np)  # Use cosine as weighted fallback
+                enhanced_score = self._cosine_similarity(query_features_np, result_features_np)  # Use cosine as weighted fallback
             elif self.config.similarity_metric == "euclidean":
-                enhanced_score = euclidean_similarity(query_features_np, result_features_np)
+                enhanced_score = self._euclidean_similarity(query_features_np, result_features_np)
             else:  # cosine (default)
-                enhanced_score = cosine_similarity(query_features_np, result_features_np)
+                enhanced_score = self._cosine_similarity(query_features_np, result_features_np)
             
             # Quality filtering
             if enhanced_score < self.config.min_quality_score:
@@ -471,16 +469,16 @@ class EnhancedSimilaritySearchEngine:
             if len(result_features_np) == 0:
                 continue
             
-            # Calculate multiple similarity scores
+            # Calculate multiple similarity scores using class methods
             similarities = {
-                'cosine': self.similarity_metrics.cosine_similarity(query_features_np, result_features_np),
-                'euclidean': self.similarity_metrics.euclidean_similarity(query_features_np, result_features_np),
-                'pearson': self.similarity_metrics.pearson_similarity(query_features_np, result_features_np)
+                'cosine': self._cosine_similarity(query_features_np, result_features_np),
+                'euclidean': self._euclidean_similarity(query_features_np, result_features_np),
+                'pearson': self._cosine_similarity(query_features_np, result_features_np)  # Fallback to cosine
             }
             
             # Use weighted combination based on config
             if self.config.similarity_metric == "weighted":
-                final_score = self.similarity_metrics.weighted_similarity(query_features_np, result_features_np)
+                final_score = similarities['cosine']  # Use cosine as weighted fallback
             else:
                 final_score = similarities.get(self.config.similarity_metric, similarities['cosine'])
             
