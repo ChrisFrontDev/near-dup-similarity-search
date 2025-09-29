@@ -214,14 +214,44 @@ class EnhancedSimilaritySearchEngine:
                                query_image_path: Union[str, Path],
                                k: int = 10,
                                min_score: float = 0.7,
-                               category_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+                               category_filter: Optional[str] = None,
+                               similarity_metric: Optional[str] = None,
+                               min_quality_score: Optional[float] = None,
+                               enable_category_boost: Optional[bool] = None,
+                               enable_reranking: Optional[bool] = None) -> List[Dict[str, Any]]:
         """
         Enhanced similarity search with advanced re-ranking and filtering.
+        
+        Args:
+            query_image_path: Path to the query image
+            k: Number of results to return
+            min_score: Minimum similarity score
+            category_filter: Filter by specific category
+            similarity_metric: Override similarity metric (cosine, euclidean, weighted)
+            min_quality_score: Override minimum quality score
+            enable_category_boost: Override category boost setting
+            enable_reranking: Override reranking setting
         """
         query_image_path = Path(query_image_path)
         if not query_image_path.is_file():
             logger.error(f"Query image not found: {query_image_path}")
             return []
+        
+        # Store original config values for restoration
+        original_similarity_metric = self.config.similarity_metric
+        original_min_quality_score = self.config.min_quality_score
+        original_enable_category_boost = self.config.enable_category_boost
+        original_enable_reranking = self.config.enable_reranking
+        
+        # Temporarily override config with provided parameters
+        if similarity_metric is not None:
+            self.config.similarity_metric = similarity_metric
+        if min_quality_score is not None:
+            self.config.min_quality_score = min_quality_score
+        if enable_category_boost is not None:
+            self.config.enable_category_boost = enable_category_boost
+        if enable_reranking is not None:
+            self.config.enable_reranking = enable_reranking
         
         start_time = time.time()
         
@@ -276,6 +306,13 @@ class EnhancedSimilaritySearchEngine:
         except Exception as e:
             logger.error(f"Error in enhanced search: {e}")
             return []
+            
+        finally:
+            # Restore original config values
+            self.config.similarity_metric = original_similarity_metric
+            self.config.min_quality_score = original_min_quality_score
+            self.config.enable_category_boost = original_enable_category_boost
+            self.config.enable_reranking = original_enable_reranking
 
     def _rescore_results_enhanced(self, 
                                  query_features: List[float],

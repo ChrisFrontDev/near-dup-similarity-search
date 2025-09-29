@@ -180,6 +180,34 @@ function initializeSearch() {
             maxResultsInput.placeholder = 'e.g. 10';
         }
     });
+    
+    // Initialize advanced options toggle
+    initializeAdvancedSearchOptions();
+}
+
+function initializeAdvancedSearchOptions() {
+    const toggleBtn = document.getElementById('toggleAdvancedOptions');
+    const advancedOptions = document.getElementById('advancedSearchOptions');
+    const toggleText = document.getElementById('advancedToggleText');
+    const toggleIcon = document.getElementById('advancedToggleIcon');
+    
+    if (toggleBtn && advancedOptions) {
+        toggleBtn.addEventListener('click', function() {
+            const isHidden = advancedOptions.classList.contains('hidden');
+            
+            if (isHidden) {
+                advancedOptions.classList.remove('hidden');
+                toggleText.textContent = 'Hide Advanced';
+                toggleIcon.classList.remove('fa-chevron-down');
+                toggleIcon.classList.add('fa-chevron-up');
+            } else {
+                advancedOptions.classList.add('hidden');
+                toggleText.textContent = 'Show Advanced';
+                toggleIcon.classList.remove('fa-chevron-up');
+                toggleIcon.classList.add('fa-chevron-down');
+            }
+        });
+    }
 }
 
 // Perform similarity search
@@ -189,6 +217,13 @@ async function performSearch() {
     const unlimitedResults = document.getElementById('unlimitedResults').checked;
     const maxResults = unlimitedResults ? null : parseInt(maxResultsInput.value);
     const minScore = parseFloat(document.getElementById('minScore').value);
+    
+    // Get advanced options
+    const similarityMetric = document.getElementById('similarityMetric')?.value || 'weighted';
+    const categoryFilter = document.getElementById('categoryFilter')?.value || '';
+    const minQualityScore = parseFloat(document.getElementById('minQualityScore')?.value || '0.1');
+    const enableCategoryBoost = document.getElementById('enableCategoryBoost')?.checked !== false;
+    const enableReranking = document.getElementById('enableReranking')?.checked !== false;
     
     if (!queryImage) {
         showToast('Please select a query image', 'warning');
@@ -208,6 +243,11 @@ async function performSearch() {
         return;
     }
     
+    if (isNaN(minQualityScore) || minQualityScore < 0 || minQualityScore > 1) {
+        showToast('Min Quality Score must be between 0 and 1', 'warning');
+        return;
+    }
+    
     showLoading('Searching for similar images...');
     
     try {
@@ -218,6 +258,15 @@ async function performSearch() {
         }
         // Note: when k is not appended, backend treats it as unlimited (None)
         formData.append('min_score', minScore);
+        
+        // Add advanced search parameters
+        formData.append('similarity_metric', similarityMetric);
+        if (categoryFilter) {
+            formData.append('category_filter', categoryFilter);
+        }
+        formData.append('min_quality_score', minQualityScore);
+        formData.append('enable_category_boost', enableCategoryBoost);
+        formData.append('enable_reranking', enableReranking);
         
         const response = await fetch('/search', {
             method: 'POST',

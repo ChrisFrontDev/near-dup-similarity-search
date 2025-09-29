@@ -196,7 +196,11 @@ async def search_similar_images_enhanced(
     file: UploadFile = File(...),
     k: int = Form(None, description="Number of results to return (None = unlimited)"),
     min_score: float = Form(0.7, description="Minimum similarity score"),
-    category_filter: Optional[str] = Form(None, description="Filter by category (real, fakes, working)")
+    category_filter: Optional[str] = Form(None, description="Filter by category (real, fakes, working)"),
+    similarity_metric: Optional[str] = Form("weighted", description="Similarity algorithm (cosine, euclidean, weighted)"),
+    min_quality_score: Optional[float] = Form(0.1, description="Minimum quality threshold"),
+    enable_category_boost: Optional[bool] = Form(True, description="Enable category-based result boosting"),
+    enable_reranking: Optional[bool] = Form(True, description="Enable smart result re-ranking")
 ):
     """Enhanced similarity search with ensemble features."""
     if enhanced_search_engine is None:
@@ -219,7 +223,11 @@ async def search_similar_images_enhanced(
             temp_path,
             k=k_limit,
             min_score=min_score,
-            category_filter=category_filter
+            category_filter=category_filter,
+            similarity_metric=similarity_metric,
+            min_quality_score=min_quality_score,
+            enable_category_boost=enable_category_boost,
+            enable_reranking=enable_reranking
         )
         
         # Add static URLs to results
