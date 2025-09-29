@@ -4,6 +4,7 @@ let searchResults = [];
 let systemStats = {};
 let availableIndexes = [];
 let currentIndexData = null;
+let availableModels = {};
 let activityStats = {
     uploadSessions: 0,
     searchQueries: 0,
@@ -20,6 +21,7 @@ document.addEventListener('DOMContentLoaded', function() {
     loadSystemStats();
     loadActivityStats();
     loadAvailableIndexes();
+    loadAvailableModels();
     
     // Load stats periodically
     setInterval(loadSystemStats, 30000);
@@ -411,13 +413,8 @@ function updateSystemStats() {
         `;
     }
     
-    if (modelStats) {
-        modelStats.innerHTML = `
-            <div class="flex justify-between"><span>Model:</span><span class="font-medium text-xs">${systemStats.model_name || 'Unknown'}</span></div>
-            <div class="flex justify-between"><span>Device:</span><span class="font-medium">${systemStats.device || 'Unknown'}</span></div>
-            <div class="flex justify-between"><span>Feature dim:</span><span class="font-medium">${systemStats.feature_dimension || 0}</span></div>
-        `;
-    }
+    // Update model stats with enhanced information
+    updateModelStatsDisplay();
 }
 
 // Load and update activity statistics
@@ -491,6 +488,64 @@ function formatBytes(bytes, decimals = 2) {
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     
     return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+}
+
+// Load available models from backend
+async function loadAvailableModels() {
+    try {
+        const response = await fetch('/models');
+        const result = await response.json();
+        
+        if (response.ok) {
+            availableModels = result;
+            updateModelDimensionOptions();
+            updateModelStatsDisplay();
+        }
+    } catch (error) {
+        console.error('Failed to load available models:', error);
+    }
+}
+
+// Update model dimension options in the create index form
+function updateModelDimensionOptions() {
+    const dropdown = document.getElementById('newIndexDimension');
+    if (!dropdown || !availableModels.dimension_groups) return;
+    
+    dropdown.innerHTML = '';
+    
+    // Group models by dimension and create options
+    for (const dimension of availableModels.available_dimensions) {
+        const models = availableModels.dimension_groups[dimension];
+        const modelTypes = [...new Set(models.map(m => m.type))];
+        const descriptions = models.map(m => m.description).join(' / ');
+        
+        const option = document.createElement('option');
+        option.value = dimension;
+        option.textContent = `${dimension}D - ${descriptions}`;
+        
+        // Select 768D as default (most common)
+        if (dimension === 768) {
+            option.selected = true;
+        }
+        
+        dropdown.appendChild(option);
+    }
+}
+
+// Update model stats display with current model info
+function updateModelStatsDisplay() {
+    const modelStats = document.getElementById('modelStats');
+    if (!modelStats || !systemStats) return;
+    
+    const currentModels = systemStats.quality_improvements?.models_used || ['Unknown'];
+    const featureDim = systemStats.quality_improvements?.feature_dimension || systemStats.feature_dimension || 'Unknown';
+    
+    modelStats.innerHTML = `
+        <div class="flex justify-between"><span>Current models:</span><span class="font-medium text-xs">${currentModels.join(', ')}</span></div>
+        <div class="flex justify-between"><span>Feature dimension:</span><span class="font-medium">${featureDim}</span></div>
+        <div class="flex justify-between"><span>Device:</span><span class="font-medium">${systemStats.device || 'Unknown'}</span></div>
+        <div class="flex justify-between"><span>Available models:</span><span class="font-medium">${availableModels.total_models || 0}</span></div>
+    `;
 }
 
 // Check system health on page load

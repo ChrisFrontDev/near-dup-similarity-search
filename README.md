@@ -1,10 +1,11 @@
 # Near-Duplicate Similarity Search
 
-A powerful image similarity search system using ensemble models (DINOv2 + CLIP) for superior feature extraction and Elasticsearch for vector storage. This system can detect near-duplicate images and perform efficient similarity searches across large image collections with enhanced search quality.
+A powerful image similarity search system using a flexible multi-model architecture (DINOv2, CLIP, SigLIP, EVA-02) for superior feature extraction and Elasticsearch for vector storage. This system can detect near-duplicate images and perform efficient similarity searches across large image collections with configurable model quality.
 
 ## Features
 
-- **Ensemble Feature Extraction**: Uses multiple models (DINOv2 + CLIP) for superior image embeddings
+- **Multi-Model Architecture**: Choose from DINOv2, CLIP, SigLIP, EVA-02 or use ensemble combinations
+- **Configurable Model Factory**: Easily switch between models or create custom combinations
 - **Advanced Similarity Metrics**: Weighted similarity scoring with category-aware boosting
 - **Smart Re-ranking**: Intelligent result re-ranking for improved search quality
 - **Elasticsearch Vector Storage**: Efficient vector storage and similarity search using Elasticsearch
@@ -55,12 +56,19 @@ ELASTICSEARCH_HOST=localhost
 ELASTICSEARCH_PORT=9200
 ELASTICSEARCH_INDEX=image_embeddings
 
-# Model Configuration
-DINOV2_MODEL=facebook/dinov2-base  # Options: dinov2-small, dinov2-base, dinov2-large, dinov2-giant
-CLIP_MODEL=openai/clip-vit-base-patch32  # Options: clip-vit-base-patch32, clip-vit-large-patch14
+# Model Configuration (Legacy - see Model Factory below for new approach)
+DINOV2_MODEL=facebook/dinov2-base  # Legacy setting for backward compatibility
 DEVICE=auto  # auto, cpu, cuda
-USE_ENSEMBLE=true  # Enable ensemble models for better quality
-ENABLE_RERANKING=true  # Enable smart re-ranking
+
+# New Model Factory Configuration (Recommended)
+# Models are auto-selected based on index name or can be specified:
+# - dinov2-small: 384D, fastest
+# - dinov2-base: 768D, balanced (default)
+# - dinov2-large: 1024D, high quality
+# - dinov2-giant: 1536D, maximum quality
+# - clip-base/large: 768D, good for cross-modal tasks
+# - siglip-base/so400m: 768D/1152D, excellent for similarity
+# - eva02-large: 1024D, state-of-the-art vision transformer
 
 # Image Processing Settings
 MAX_IMAGE_SIZE=1024
@@ -90,8 +98,12 @@ python main.py
 ```python
 from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 
-# Initialize the enhanced search engine
-config = SearchConfig(use_ensemble=True, enable_reranking=True)
+# Initialize the enhanced search engine with new model factory
+config = SearchConfig(
+    use_configurable_models=True,  # Enable new model factory
+    enable_reranking=True,
+    similarity_metric='weighted'
+)
 search_engine = EnhancedSimilaritySearchEngine(search_config=config)
 
 # Add images from a directory
@@ -156,14 +168,21 @@ curl "http://localhost:8000/duplicates?threshold=0.95"
 
 ```
 near-dup-similarity-search/
-├── main.py                 # FastAPI application
+├── main.py                 # FastAPI application  
 ├── similarity_search.py    # Main similarity search engine
-├── dinov2_extractor.py     # DINOv2 feature extraction
+├── model_factory.py        # Multi-model factory (DINOv2, CLIP, SigLIP, EVA-02)
+├── easy_model_switcher.py  # Helper for testing different models
+├── dinov2_extractor.py     # Legacy DINOv2 feature extraction
+├── ensemble_extractor.py   # Legacy ensemble extraction
 ├── elasticsearch_utils.py  # Elasticsearch utilities
+├── index_manager.py        # Index management utilities
 ├── config.py              # Configuration settings
 ├── example_usage.py       # Example usage script
 ├── requirements.txt       # Python dependencies
 ├── docker-compose.yml     # Elasticsearch setup
+├── static/                # Web interface files
+│   ├── index.html         # Main web UI
+│   └── js/script.js       # Frontend JavaScript
 ├── uploads/              # Uploaded images directory
 └── README.md             # This file
 ```
@@ -172,22 +191,31 @@ near-dup-similarity-search/
 
 ### Model Configuration
 
-The system uses an ensemble approach combining multiple models for superior quality:
+The system uses a flexible model factory that supports multiple architectures and ensemble combinations:
 
-**DINOv2 Models:**
-- `facebook/dinov2-small` - Fastest, 384-dim features
-- `facebook/dinov2-base` - Balanced, 768-dim features (default)
-- `facebook/dinov2-large` - Better quality, 1024-dim features
-- `facebook/dinov2-giant` - Best quality, 1536-dim features
+**DINOv2 Models (Self-supervised Vision Transformers):**
+- `dinov2-small` - Fastest, 384-dim features
+- `dinov2-base` - Balanced, 768-dim features (default)
+- `dinov2-large` - High quality, 1024-dim features  
+- `dinov2-giant` - Maximum quality, 1536-dim features
 
-**CLIP Models:**
-- `openai/clip-vit-base-patch32` - Fast, good quality (default)
-- `openai/clip-vit-large-patch14` - Better quality, slower
+**CLIP Models (Multi-modal Vision-Language):**
+- `clip-base` - Good general purpose, 768-dim features
+- `clip-large` - Better quality, 768-dim features
 
-**Search Configuration:**
-- `use_ensemble`: Enable multi-model ensemble (default: True)
+**SigLIP Models (Improved CLIP-style):**
+- `siglip-base` - Better than CLIP for similarity, 768-dim features
+- `siglip-so400m` - Excellent for fine-grained similarity, 1152-dim features
+
+**EVA-02 Models (State-of-the-art Vision Transformers):**
+- `eva02-large` - SOTA vision transformer, 1024-dim features
+
+**Search Configuration (New Model Factory Approach):**
+- `use_configurable_models`: Enable new model factory (default: True)
+- `model_configs`: List of specific models to use (e.g., ['dinov2-large', 'clip-base'])
 - `enable_reranking`: Smart result re-ranking (default: True)
 - `similarity_metric`: cosine, euclidean, or weighted (default: weighted)
+- `feature_fusion`: How to combine multiple models (default: weighted_concat)
 
 ### Supported Image Formats
 
@@ -210,9 +238,20 @@ The system uses an ensemble approach combining multiple models for superior qual
 ```python
 from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 
-# Initialize with enhanced features
-config = SearchConfig(use_ensemble=True, enable_reranking=True)
+# Initialize with new model factory (recommended)
+config = SearchConfig(
+    use_configurable_models=True,  # Enable flexible model selection
+    enable_reranking=True,
+    similarity_metric='weighted'
+)
 engine = EnhancedSimilaritySearchEngine(search_config=config)
+
+# Or specify custom model combinations:
+# config = SearchConfig(
+#     use_configurable_models=True,
+#     model_configs=['dinov2-large', 'siglip-so400m'],  # High-quality combo
+#     enable_reranking=True
+# )
 
 # Add images from a directory
 stats = engine.add_images_from_directory(
@@ -260,9 +299,10 @@ python example_usage.py
 
 2. **CUDA Out of Memory**
    ```python
-   # Use CPU mode or smaller models
+   # Use CPU mode or smaller/single models
    config = SearchConfig(
-       use_ensemble=False,  # Disable ensemble to save memory
+       use_configurable_models=True,
+       model_configs=['dinov2-small'],  # Use fastest, smallest model
        similarity_metric="cosine"
    )
    search_engine = EnhancedSimilaritySearchEngine(
@@ -280,9 +320,15 @@ python example_usage.py
 ### Performance Tips
 
 1. **Use GPU**: Ensure CUDA is available for faster feature extraction
-2. **Batch Processing**: Use `add_images_from_directory()` for bulk operations
+2. **Batch Processing**: Use `add_images_from_directory()` for bulk operations  
 3. **Index Optimization**: For large collections, consider increasing Elasticsearch heap size
-4. **Model Selection**: Use smaller models (dinov2-small) for faster processing if quality is adequate
+4. **Model Selection**: 
+   - Use `dinov2-small` (384D) for fastest processing
+   - Use `dinov2-base` (768D) for balanced speed/quality
+   - Use `siglip-so400m` (1152D) for best similarity detection
+   - Use `dinov2-giant` (1536D) or ensembles for maximum quality
+5. **Memory Optimization**: Single models use less RAM than ensemble combinations
+6. **Index Strategy**: Create separate indexes for different quality/speed requirements
 
 ## Development
 

@@ -17,6 +17,7 @@ import uvicorn
 # Import similarity search
 from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 from index_manager import IndexManager
+from model_factory import list_available_models
 from config import settings
 
 # Configure logging
@@ -24,8 +25,8 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
-    title="Near-Duplicate Similarity Search API",
-    description="API with ensemble features (DINOv2 + CLIP) for superior similarity search quality.",
+    title="Near-Duplicate Similarity Search API", 
+    description="Multi-model AI similarity search with configurable architectures (DINOv2, CLIP, SigLIP, EVA-02) for superior image similarity detection.",
     version="2.0.0",
 )
 
@@ -98,14 +99,14 @@ async def root():
                 "<title>Enhanced Near-Duplicate Similarity Search</title>"
             )
             content = content.replace(
-                "Powered by DINOv2 & Elasticsearch",
-                "Powered by DINOv2 + CLIP Ensemble & Elasticsearch"
+                "Powered by DINOv2 & Elasticsearch", 
+                "Powered by Multi-Model AI & Elasticsearch"
             )
             return content
     except FileNotFoundError:
         return HTMLResponse("""
         <h1>Enhanced Near-Duplicate Similarity Search API</h1>
-        <p>Enhanced with DINOv2 + CLIP ensemble features!</p>
+        <p>Powered by flexible multi-model AI (DINOv2, CLIP, SigLIP, EVA-02)!</p>
         <p>API endpoints available at <a href="/docs">/docs</a></p>
         """)
 
@@ -114,20 +115,31 @@ async def root():
 async def api_info():
     """Enhanced API information endpoint."""
     return {
-        "message": "Enhanced Near-Duplicate Similarity Search API",
-        "version": "2.0.0",
+        "message": "Multi-Model Near-Duplicate Similarity Search API",
+        "version": "2.0.0", 
         "features": [
-            "Multi-model ensemble (DINOv2 + CLIP)",
+            "Configurable multi-model architecture",
+            "Support for DINOv2, CLIP, SigLIP, EVA-02",
+            "Flexible ensemble combinations",
             "Advanced similarity metrics",
             "Category-aware search",
             "Enhanced duplicate detection",
-            "Smart result re-ranking"
+            "Smart result re-ranking",
+            "Dynamic index management"
         ],
-        "improvements": {
-            "feature_dimension": "1536D (vs 768D original)",
+        "models": {
+            "dinov2": ["small (384D)", "base (768D)", "large (1024D)", "giant (1536D)"],
+            "clip": ["base (768D)", "large (768D)"],
+            "siglip": ["base (768D)", "so400m (1152D)"],
+            "eva02": ["large (1024D)"]
+        },
+        "capabilities": {
+            "configurable_models": True,
+            "ensemble_support": True,
             "similarity_metrics": ["cosine", "euclidean", "weighted"],
             "category_boosting": True,
-            "cross_category_detection": True
+            "cross_category_detection": True,
+            "dynamic_switching": True
         }
     }
 
@@ -314,6 +326,43 @@ async def get_enhanced_stats():
     except Exception as e:
         logger.error(f"Error retrieving enhanced stats: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving enhanced stats: {e}")
+
+
+@app.get("/models")
+async def get_available_models():
+    """Get available model configurations from the model factory."""
+    try:
+        models = list_available_models()
+        
+        # Convert to a more frontend-friendly format
+        model_list = []
+        for key, config in models.items():
+            model_list.append({
+                "key": key,
+                "name": config.model_name,
+                "type": config.model_type,
+                "feature_dim": config.feature_dim,
+                "description": config.description
+            })
+        
+        # Add common dimension groupings for index creation
+        dimension_groups = {}
+        for model in model_list:
+            dim = model["feature_dim"]
+            if dim not in dimension_groups:
+                dimension_groups[dim] = []
+            dimension_groups[dim].append(model)
+        
+        return {
+            "models": model_list,
+            "dimension_groups": dimension_groups,
+            "available_dimensions": sorted(dimension_groups.keys()),
+            "total_models": len(model_list)
+        }
+        
+    except Exception as e:
+        logger.error(f"Error retrieving model configurations: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving model configurations: {e}")
 
 
 @app.get("/duplicates")
