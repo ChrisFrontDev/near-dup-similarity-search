@@ -172,13 +172,48 @@ async def upload_image_enhanced(
         )
         
         if doc_id:
+            # Get actual model information from the search engine
+            stats = enhanced_search_engine.get_enhanced_stats()
+            model_info = stats.get('enhanced_features', {}).get('model_info', {})
+            models = model_info.get('models', [])
+            total_dimension = model_info.get('total_dimension', 0)
+            
+            # Convert model keys to user-friendly description
+            if len(models) == 1:
+                model_key = models[0]
+                if 'siglip' in model_key.lower():
+                    features_desc = "SigLIP"
+                elif 'dinov2' in model_key.lower():
+                    features_desc = "DINOv2"
+                elif 'clip' in model_key.lower():
+                    features_desc = "CLIP"
+                elif 'eva02' in model_key.lower():
+                    features_desc = "EVA-02"
+                else:
+                    features_desc = model_key
+            else:
+                # Multiple models - ensemble
+                model_names = []
+                for model_key in models:
+                    if 'siglip' in model_key.lower():
+                        model_names.append("SigLIP")
+                    elif 'dinov2' in model_key.lower():
+                        model_names.append("DINOv2")
+                    elif 'clip' in model_key.lower():
+                        model_names.append("CLIP")
+                    elif 'eva02' in model_key.lower():
+                        model_names.append("EVA-02")
+                    else:
+                        model_names.append(model_key)
+                features_desc = " + ".join(model_names) + " ensemble"
+            
             return JSONResponse(status_code=200, content={
                 "message": "Image uploaded and indexed with enhanced features",
                 "image_id": doc_id,
                 "image_path": str(file_location),
                 "static_url": f"/uploads/{file.filename}",
-                "features": "DINOv2 + CLIP ensemble",
-                "feature_dimension": "1536D"
+                "features": features_desc,
+                "feature_dimension": f"{total_dimension}D"
             })
         else:
             return JSONResponse(status_code=200, content={
@@ -335,13 +370,32 @@ async def get_enhanced_stats():
     
     try:
         stats = enhanced_search_engine.get_enhanced_stats()
+        # Extract actual model information from the search engine
+        model_info = stats.get('enhanced_features', {}).get('model_info', {})
+        models = model_info.get('models', [])
+        total_dimension = model_info.get('total_dimension', 0)
+        
+        # Convert model keys to user-friendly names
+        model_names = []
+        for model_key in models:
+            if 'siglip' in model_key.lower():
+                model_names.append("SigLIP")
+            elif 'dinov2' in model_key.lower():
+                model_names.append("DINOv2")
+            elif 'clip' in model_key.lower():
+                model_names.append("CLIP")
+            elif 'eva02' in model_key.lower():
+                model_names.append("EVA-02")
+            else:
+                model_names.append(model_key.upper())
+        
         return {
             **stats,
             "api_version": "2.0.0",
             "enhancement_status": "active",
             "quality_improvements": {
-                "feature_dimension": "1536D",
-                "models_used": ["DINOv2", "CLIP"],
+                "feature_dimension": f"{total_dimension}D" if total_dimension else "Unknown",
+                "models_used": model_names if model_names else ["Unknown"],
                 "similarity_metrics": ["cosine", "euclidean", "weighted"],
                 "category_awareness": True,
                 "advanced_reranking": True
@@ -493,7 +547,13 @@ async def list_indexes():
         enhanced_indexes = []
         for index in indexes:
             index_name = index.get('name', '')
-            model_configs = index_model_mapping.get(index_name, ['dinov2-base'])
+            # Use the new dynamic approach - no more hardcoded fallbacks
+            model_configs = index_model_mapping.get(index_name, [])
+            if not model_configs:
+                # If no mapping exists, this index may be orphaned or manually created
+                # We'll detect models from the name pattern
+                from model_factory import _detect_models_from_index_name
+                model_configs = _detect_models_from_index_name(index_name)
             
             # Build model info
             model_details = []
@@ -654,6 +714,10 @@ async def delete_index(index_name: str, confirm: bool = Query(False)):
         if not index_manager.delete_index(index_name, confirm=True):
             raise HTTPException(status_code=400, detail=f"Failed to delete index: {index_name}")
         
+        # Remove model configuration mapping for this deleted index
+        from model_factory import remove_index_model_mapping
+        remove_index_model_mapping(index_name)
+        
         return {
             "message": f"Successfully deleted index: {index_name}",
             "deleted_index": index_name,
@@ -675,12 +739,31 @@ async def health_check():
         # Get basic stats to verify system health
         stats = enhanced_search_engine.get_enhanced_stats()
         
+        # Extract actual model information from the search engine
+        model_info = stats.get('enhanced_features', {}).get('model_info', {})
+        models = model_info.get('models', [])
+        total_dimension = model_info.get('total_dimension', 0)
+        
+        # Convert model keys to user-friendly names
+        model_names = []
+        for model_key in models:
+            if 'siglip' in model_key.lower():
+                model_names.append("SigLIP")
+            elif 'dinov2' in model_key.lower():
+                model_names.append("DINOv2")
+            elif 'clip' in model_key.lower():
+                model_names.append("CLIP")
+            elif 'eva02' in model_key.lower():
+                model_names.append("EVA-02")
+            else:
+                model_names.append(model_key.upper())
+        
         return {
             "status": "healthy",
             "version": "enhanced-2.0.0",
-            "search_engine": "ensemble-initialized",
-            "models": ["DINOv2", "CLIP"],
-            "feature_dimension": "1536D",
+            "search_engine": "configurable-models",
+            "models": model_names if model_names else ["Unknown"],
+            "feature_dimension": f"{total_dimension}D" if total_dimension else "Unknown",
             "document_count": stats.get('document_count', 0),
             "current_index": index_manager.current_index if index_manager else None
         }

@@ -81,16 +81,9 @@ AVAILABLE_MODELS = {
     )
 }
 
-# Global index to model mapping (can be updated at runtime)
-index_model_mapping = {
-    'image_embeddings': ['dinov2-base'],
-    'image_embeddings_enhanced': ['dinov2-base', 'clip-base'],
-    'dinov2_large_test': ['dinov2-large'],
-    'dinov2_giant_test': ['dinov2-giant'],
-    'siglip_test': ['siglip-so400m'],
-    'eva02_test': ['eva02-large'],
-    # Add more mappings as needed
-}
+# Global index to model mapping (populated dynamically from JSON file)
+# NO MORE HARDCODED MAPPINGS - Everything is dynamic now!
+index_model_mapping = {}
 
 class ConfigurableFeatureExtractor:
     """
@@ -339,9 +332,16 @@ def create_feature_extractor_for_index(index_name: str, device: str = 'cpu') -> 
     global index_model_mapping
     
     # Get model config for this index
-    model_configs = index_model_mapping.get(index_name, ['dinov2-base'])  # Default fallback
-    
-    logger.info(f"Creating feature extractor for index '{index_name}' with models: {model_configs}")
+    if index_name in index_model_mapping:
+        model_configs = index_model_mapping[index_name]
+        logger.info(f"Creating feature extractor for index '{index_name}' with saved models: {model_configs}")
+    else:
+        # Smart fallback: try to detect model from index name patterns
+        model_configs = _detect_models_from_index_name(index_name)
+        logger.warning(f"No saved mapping for index '{index_name}', using detected models: {model_configs}")
+        
+        # Auto-save the detected mapping for future use
+        store_index_model_mapping(index_name, model_configs)
     
     return ConfigurableFeatureExtractor(
         model_configs=model_configs,
@@ -375,6 +375,37 @@ def calculate_feature_dimension(model_configs: List[str]) -> int:
     return total_dim
 
 
+def _detect_models_from_index_name(index_name: str) -> List[str]:
+    """
+    Smart fallback: detect likely models from index name patterns.
+    This handles legacy indexes or manually created ones.
+    """
+    name_lower = index_name.lower()
+    
+    # Pattern matching for different model types
+    if 'siglip' in name_lower:
+        return ['siglip-so400m']  # Default to best SigLIP variant
+    elif 'eva02' in name_lower:
+        return ['eva02-large']
+    elif 'dinov2' in name_lower:
+        if 'giant' in name_lower:
+            return ['dinov2-giant']
+        elif 'large' in name_lower:
+            return ['dinov2-large']
+        elif 'small' in name_lower:
+            return ['dinov2-small']
+        else:
+            return ['dinov2-base']  # Default DINOv2
+    elif 'ensemble' in name_lower or 'enhanced' in name_lower:
+        return ['dinov2-base', 'clip-base']  # Default ensemble
+    elif 'clip' in name_lower:
+        return ['clip-base']
+    else:
+        # Ultimate fallback for unknown patterns
+        logger.warning(f"Could not detect model type from index name '{index_name}', defaulting to dinov2-base")
+        return ['dinov2-base']
+
+
 def store_index_model_mapping(index_name: str, model_configs: List[str]):
     """
     Store the model configuration mapping for an index.
@@ -393,6 +424,23 @@ def store_index_model_mapping(index_name: str, model_configs: List[str]):
     _save_index_mappings()
     
     logger.info(f"Stored model mapping: {index_name} -> {model_configs}")
+
+
+def remove_index_model_mapping(index_name: str):
+    """
+    Remove model configuration mapping for a deleted index.
+    
+    Args:
+        index_name: Name of the index to remove
+    """
+    global index_model_mapping
+    
+    if index_name in index_model_mapping:
+        del index_model_mapping[index_name]
+        _save_index_mappings()
+        logger.info(f"Removed model mapping for deleted index: {index_name}")
+    else:
+        logger.warning(f"No mapping found for index '{index_name}' to remove")
 
 
 def _save_index_mappings():
