@@ -168,3 +168,4 @@ if __name__ == "__main__":
     
     elif args.command == "compare":
         quick_comparison_test()
+

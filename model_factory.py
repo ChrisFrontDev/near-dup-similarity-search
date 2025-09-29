@@ -366,3 +366,4 @@ if __name__ == "__main__":
         print(f"✅ Created extractor: {extractor.get_model_info()}")
     except Exception as e:
         print(f"❌ Error: {e}")
+

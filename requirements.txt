@@ -13,4 +13,4 @@ python-dotenv>=1.0.0
 pydantic>=2.0.0
 aiofiles>=23.1.0
 pydantic-settings
-# timm removed - was only needed for ResNet
+timm>=0.9.0  # Required for EVA-02 models

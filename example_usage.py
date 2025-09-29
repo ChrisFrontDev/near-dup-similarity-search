@@ -14,8 +14,12 @@ def example_basic_usage():
     """Basic example of using the similarity search engine."""
     logger.info("=== Basic Usage Example ===")
     
-    # Initialize the enhanced search engine
-    search_config = SearchConfig(use_ensemble=True, enable_reranking=True)
+    # Initialize the enhanced search engine with configurable models
+    search_config = SearchConfig(
+        use_configurable_models=True,  # Use new model factory
+        use_ensemble=False,  # Disable legacy ensemble
+        enable_reranking=True
+    )
     search_engine = EnhancedSimilaritySearchEngine(search_config=search_config)
     
     # Get system statistics
