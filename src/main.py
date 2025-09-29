@@ -542,12 +542,22 @@ async def find_duplicates(
                     # Fallback: try to determine from the full path
                     item['static_url'] = f"/uploads/{image_path.name}"
         
+        # Get actual model information from the feature extractor
+        models_used = []
+        if hasattr(enhanced_search_engine.feature_extractor, 'get_model_info'):
+            model_info = enhanced_search_engine.feature_extractor.get_model_info()
+            models_used = model_info.get("models", [])
+        elif hasattr(enhanced_search_engine.feature_extractor, 'model_configs'):
+            models_used = list(enhanced_search_engine.feature_extractor.model_configs.keys())
+        else:
+            models_used = ["Enhanced Models"]
+        
         return {
             "threshold": threshold,
             "duplicate_groups": len(duplicates),
             "duplicates": duplicates,
             "enhanced_features": True,
-            "models_used": ["DINOv2", "CLIP"],
+            "models_used": models_used,
             "max_results_per_image": max_results,
             "unlimited_results": max_results is None
         }
