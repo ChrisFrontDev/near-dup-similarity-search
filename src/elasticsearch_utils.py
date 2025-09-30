@@ -98,10 +98,6 @@ class ElasticsearchVectorStore:
                                 "keyword": {
                                     "type": "keyword",
                                     "ignore_above": 256
-                                },
-                                "ngram": {
-                                    "type": "text",
-                                    "analyzer": "ngram_analyzer"
                                 }
                             }
                         },
@@ -113,8 +109,7 @@ class ElasticsearchVectorStore:
                             "index_options": {
                                 "type": "hnsw",
                                 "m": 24,  # Higher connectivity for better accuracy
-                                "ef_construction": 300,  # Higher quality construction
-                                "max_connections": 48  # Optimized for performance
+                                "ef_construction": 300  # Higher quality construction
                             }
                         },
                         "metadata": {
@@ -163,17 +158,9 @@ class ElasticsearchVectorStore:
                     # Text analysis for better search
                     "analysis": {
                         "analyzer": {
-                            "ngram_analyzer": {
-                                "type": "custom",
-                                "tokenizer": "standard",
-                                "filter": ["lowercase", "ngram_filter"]
-                            }
-                        },
-                        "filter": {
-                            "ngram_filter": {
-                                "type": "ngram",
-                                "min_gram": 2,
-                                "max_gram": 8
+                            "standard_analyzer": {
+                                "type": "standard",
+                                "filter": ["lowercase"]
                             }
                         }
                     }
