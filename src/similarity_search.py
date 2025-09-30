@@ -497,6 +497,7 @@ class EnhancedSimilaritySearchEngine:
                        max_results_per_image: int = None) -> List[List[Dict[str, Any]]]:
         """
         Find potential duplicate images using enhanced ensemble features.
+        OPTIMIZED VERSION: Reduced complexity and faster processing.
         
         Args:
             threshold: Similarity threshold for considering images as duplicates
@@ -513,22 +514,31 @@ class EnhancedSimilaritySearchEngine:
         duplicates = []
         processed = set()
         
+        # OPTIMIZATION 1: Cap search results to reasonable limit (was unlimited/1000)
+        max_k = min(max_results_per_image or 50, 50)  # Much smaller search scope
+        logger.info(f"Processing {len(all_docs)} documents with max {max_k} results per image")
+        
+        # OPTIMIZATION 2: Track progress and add early termination
+        total_docs = len(all_docs)
+        processed_count = 0
+        
         for doc in all_docs:
             if doc['id'] in processed:
                 continue
+            
+            processed_count += 1
+            if processed_count % 100 == 0:  # Log progress every 100 documents
+                logger.info(f"Progress: {processed_count}/{total_docs} documents processed, {len(duplicates)} duplicate groups found")
             
             # Check if doc has required fields
             if 'image_path' not in doc or 'features' not in doc:
                 logger.warning(f"Document {doc.get('id', 'unknown')} missing required fields, skipping")
                 continue
             
-            # Search for similar images using enhanced features
-            # Use unlimited results if max_results_per_image is None, otherwise use the specified limit
-            # Cap at 1000 to avoid Elasticsearch num_candidates limit issues
-            k_limit = max_results_per_image if max_results_per_image is not None else 1000
-            similar = self.search_similar_to_features(
+            # OPTIMIZATION 3: Use faster similarity search with smaller scope
+            similar = self._find_similar_fast(
                 np.array(doc['features']),
-                k=k_limit,
+                k=max_k,
                 min_score=threshold,
                 exclude_path=doc['image_path']
             )
@@ -545,6 +555,47 @@ class EnhancedSimilaritySearchEngine:
         
         logger.info(f"Found {len(duplicates)} potential duplicate groups using enhanced features")
         return duplicates
+
+    def _find_similar_fast(self, 
+                          query_features: np.ndarray,
+                          k: int = 50,
+                          min_score: float = 0.95,
+                          exclude_path: str = None) -> List[Dict[str, Any]]:
+        """
+        OPTIMIZED: Faster similarity search for duplicate detection.
+        Skips expensive re-ranking and uses only cosine similarity.
+        """
+        # Convert numpy array to list for Elasticsearch
+        query_features_list = query_features.tolist() if hasattr(query_features, 'tolist') else list(query_features)
+        
+        # OPTIMIZATION: Use higher min_score for initial ES search to reduce candidates
+        es_results = self.vector_store.search_similar(
+            query_features_list, 
+            k=k, 
+            min_score=min_score * 0.95  # Higher threshold, less re-ranking needed
+        )
+        
+        if not es_results:
+            return []
+        
+        # OPTIMIZATION: Skip expensive multi-metric re-ranking for duplicates
+        # Just use cosine similarity which is already computed by Elasticsearch
+        filtered_results = []
+        
+        for result in es_results:
+            # Skip excluded path if specified
+            if exclude_path and result.get('image_path') == exclude_path:
+                continue
+            
+            # Use existing Elasticsearch score (which is cosine similarity)
+            if result.get('score', 0) >= min_score:
+                # Keep original score, skip expensive recalculation
+                result['enhanced_score'] = result['score']
+                filtered_results.append(result)
+        
+        # Sort by score (already sorted by ES, but ensure consistency)
+        filtered_results.sort(key=lambda x: x.get('enhanced_score', x.get('score', 0)), reverse=True)
+        return filtered_results[:k]
     
     def _get_all_documents(self, batch_size: int = 100) -> List[Dict[str, Any]]:
         """

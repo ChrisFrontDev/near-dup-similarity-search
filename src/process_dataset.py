@@ -145,7 +145,8 @@ def main():
     
     enhanced_engine = EnhancedSimilaritySearchEngine(
         search_config=config,
-        device=settings.device
+        device=settings.device,
+        es_index="teste_woman_only10k"
     )
     
     # Collect all image paths
