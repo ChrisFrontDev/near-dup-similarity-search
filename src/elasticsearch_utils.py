@@ -310,9 +310,7 @@ class ElasticsearchVectorStore:
                 "field": "features",
                 "query_vector": query_features.tolist() if isinstance(query_features, np.ndarray) else query_features,
                 "k": k,
-                "num_candidates": num_candidates,
-                # Add dynamic ef parameter for HNSW
-                "similarity": min_score  # Use similarity threshold
+                "num_candidates": num_candidates
             },
             "size": k,
             "_source": {
