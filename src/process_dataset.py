@@ -257,7 +257,7 @@ def main():
         logger.info(f"✅ Found model configuration for index '{target_index}': {model_configs}")
         
         # Validate that all model configs exist
-        from model_factory import AVAILABLE_MODELS
+        from .model_factory import AVAILABLE_MODELS
         missing_models = [m for m in model_configs if m not in AVAILABLE_MODELS]
         if missing_models:
             logger.error(f"❌ Missing model configurations: {missing_models}")
@@ -271,9 +271,9 @@ def main():
     config = SearchConfig(
         use_configurable_models=True,  # Use new model factory
         model_configs=model_configs,   # Use correct models from index config
-        use_ensemble=False,  # Disable legacy ensemble
         similarity_metric="weighted",
-        enable_category_boost=True
+        enable_category_boost=True,
+        enable_reranking=True
     )
     
     clean_engine = CleanSimilaritySearchEngine(
