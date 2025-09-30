@@ -619,25 +619,30 @@ class LSHDuplicateDetector:
 
 # Integration function to replace the O(N²) method
 def create_lsh_detector(vector_store: ElasticsearchVectorStore, 
-                       lsh_threshold: float = 0.85,  # Lowered for better recall
+                       lsh_threshold: float = 0.80,  # OPTIMIZED: Balanced for performance + recall
                        exact_threshold: float = 0.95) -> LSHDuplicateDetector:
     """
-    Create an OPTIMIZED LSH-based duplicate detector for 30M+ images.
+    Create a MAXIMUM-PERFORMANCE LSH-based duplicate detector.
+    
+    ALWAYS-OPTIMIZED configuration for best performance:
+    - Aggressive caching and batch processing
+    - Optimized hash parameters for speed
+    - Large chunk sizes for throughput
     
     Args:
         vector_store: Elasticsearch vector store
-        lsh_threshold: LSH similarity threshold (lower = more candidates)  
+        lsh_threshold: LSH similarity threshold (optimized for performance)
         exact_threshold: Exact similarity threshold (final filtering)
         
     Returns:
-        OPTIMIZED LSH duplicate detector
+        MAXIMUM-PERFORMANCE LSH duplicate detector
     """
     config = LSHConfig(
-        threshold=lsh_threshold,  # Lower threshold for better recall
+        threshold=lsh_threshold,  # OPTIMIZED: Balanced threshold
         exact_threshold=exact_threshold,
-        num_perm=64,  # Reduced from 128 for 2x speed improvement
-        chunk_size=100_000,  # Larger chunks for better throughput  
-        max_candidates=100  # Reduced from 1000 for speed
+        num_perm=64,  # OPTIMIZED: 64 perms = best speed/accuracy balance
+        chunk_size=100_000,  # OPTIMIZED: Large chunks for maximum throughput  
+        max_candidates=150  # OPTIMIZED: More candidates for better recall
     )
     
     return LSHDuplicateDetector(vector_store, config)
