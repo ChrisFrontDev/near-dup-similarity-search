@@ -172,14 +172,65 @@ async def get_homepage():
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint."""
-    return {
+    """Comprehensive health check endpoint."""
+    health_status = {
         "status": "healthy",
         "engine_type": "CLEAN_LSH_ONLY", 
         "lsh_required": True,
         "fallbacks": False,
-        "performance_level": "MAXIMUM"
+        "performance_level": "MAXIMUM",
+        "timestamp": time.time()
     }
+    
+    # Check search engine health
+    if search_engine is None:
+        health_status["status"] = "unhealthy"
+        health_status["search_engine"] = "not_initialized"
+        return health_status
+    else:
+        health_status["search_engine"] = "initialized"
+    
+    # Check index manager health
+    if index_manager is None:
+        health_status["status"] = "unhealthy"
+        health_status["index_manager"] = "not_initialized"
+        return health_status
+    else:
+        health_status["index_manager"] = "initialized"
+        health_status["current_index"] = index_manager.current_index
+    
+    # Check Elasticsearch health
+    try:
+        if hasattr(search_engine, 'vector_store') and search_engine.vector_store:
+            es_health = search_engine.vector_store.es.cluster.health()
+            health_status["elasticsearch"] = {
+                "status": es_health.get("status", "unknown"),
+                "cluster_name": es_health.get("cluster_name", "unknown"),
+                "number_of_nodes": es_health.get("number_of_nodes", 0)
+            }
+        else:
+            health_status["status"] = "unhealthy"
+            health_status["elasticsearch"] = "not_connected"
+    except Exception as e:
+        health_status["status"] = "unhealthy"
+        health_status["elasticsearch"] = f"error: {str(e)}"
+    
+    # Check model configuration health
+    try:
+        if hasattr(search_engine, 'feature_extractor'):
+            model_info = search_engine.feature_extractor.get_model_info()
+            health_status["models"] = {
+                "loaded": model_info.get("models", []),
+                "total_dimension": model_info.get("total_dimension", 0)
+            }
+        else:
+            health_status["status"] = "unhealthy"
+            health_status["models"] = "no_feature_extractor"
+    except Exception as e:
+        health_status["status"] = "unhealthy"
+        health_status["models"] = f"error: {str(e)}"
+    
+    return health_status
 
 
 @app.post("/upload")
@@ -532,6 +583,74 @@ async def get_performance_guide():
         raise HTTPException(status_code=500, detail=f"Error generating guide: {str(e)}")
 
 
+@app.get("/models")
+async def list_available_models():
+    """List all available model configurations."""
+    try:
+        return {
+            "models": AVAILABLE_MODELS,
+            "total_models": len(AVAILABLE_MODELS),
+            "model_types": list(set(config.model_type for config in AVAILABLE_MODELS.values())),
+            "engine_type": "CLEAN_LSH_ONLY"
+        }
+    except Exception as e:
+        logger.error(f"Error listing models: {e}")
+        raise HTTPException(status_code=500, detail=f"Error listing models: {str(e)}")
+
+
+@app.post("/indexes/create")
+async def create_index(
+    index_name: str = Form(...),
+    model_configs: str = Form(...),  # JSON string of model list
+    description: str = Form("")
+):
+    """Create a new index with specified model configuration."""
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    try:
+        # Parse model configs
+        import json
+        model_list = json.loads(model_configs)
+        
+        # Validate models exist
+        from model_factory import AVAILABLE_MODELS
+        invalid_models = [m for m in model_list if m not in AVAILABLE_MODELS]
+        if invalid_models:
+            raise HTTPException(status_code=400, detail=f"Invalid models: {invalid_models}")
+        
+        # Calculate feature dimension from models
+        from model_factory import calculate_feature_dimension, store_index_model_mapping
+        feature_dimension = calculate_feature_dimension(model_list)
+        
+        # Create index using index manager
+        success = index_manager.create_new_index(
+            index_name=index_name,
+            feature_dimension=feature_dimension,
+            description=description
+        )
+        
+        # Store model mapping if index creation succeeded
+        if success:
+            store_index_model_mapping(index_name, model_list)
+            return {
+                "status": "success",
+                "index_name": index_name,
+                "model_configs": model_list,
+                "feature_dimension": feature_dimension,
+                "description": description,
+                "engine_type": "CLEAN_LSH_ONLY"
+            }
+        else:
+            raise HTTPException(status_code=500, detail="Failed to create index")
+            
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid model_configs JSON")
+    except Exception as e:
+        logger.error(f"Error creating index: {e}")
+        raise HTTPException(status_code=500, detail=f"Error creating index: {str(e)}")
+
+
 # Index management endpoints (simplified)
 @app.get("/indexes")
 async def list_indexes():
@@ -543,7 +662,7 @@ async def list_indexes():
         indexes = index_manager.list_available_indexes()
         
         # Add model configuration info
-        enhanced_indexes = []
+        clean_indexes = []
         for index in indexes:
             index_name = index.get('name', '')
             model_configs = index_model_mapping.get(index_name, ["MISSING_CONFIG"])
@@ -559,16 +678,16 @@ async def list_indexes():
                         "description": config.description
                     })
             
-            enhanced_index = {
+            clean_index = {
                 **index,
                 "model_configs": model_configs,
                 "model_details": model_details,
                 "engine_type": "CLEAN_LSH_ONLY"
             }
-            enhanced_indexes.append(enhanced_index)
+            clean_indexes.append(clean_index)
         
         return {
-            "indexes": enhanced_indexes,
+            "indexes": clean_indexes,
             "engine_type": "CLEAN_LSH_ONLY",
             "always_lsh": True
         }

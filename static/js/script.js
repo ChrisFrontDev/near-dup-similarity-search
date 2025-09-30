@@ -308,10 +308,7 @@ async function performSearch() {
     const enableCategoryBoost = document.getElementById('enableCategoryBoost')?.checked !== false;
     const enableReranking = document.getElementById('enableReranking')?.checked !== false;
     
-    // Get LSH search option
-    const lshSearchOption = document.querySelector('input[name="lshSearch"]:checked')?.value || 'auto';
-    const forceLshSearch = lshSearchOption === 'force' ? true : 
-                          lshSearchOption === 'disable' ? false : null;
+    // LSH is ALWAYS enabled in CLEAN backend - no need for controls
     
     if (!queryImage) {
         showToast('Please select a query image', 'warning');
@@ -373,10 +370,7 @@ async function performSearch() {
         formData.append('enable_category_boost', enableCategoryBoost);
         formData.append('enable_reranking', enableReranking);
         
-        // Add LSH search parameter
-        if (forceLshSearch !== null) {
-            formData.append('force_lsh_search', forceLshSearch);
-        }
+        // Note: LSH is ALWAYS enabled in the CLEAN backend - no need to send parameter
         
         const response = await fetch('/search', {
             method: 'POST',
