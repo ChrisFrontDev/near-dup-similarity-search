@@ -20,11 +20,11 @@ services:
       # Network configuration
       - "network.host=0.0.0.0"
       - "http.cors.enabled=true"
-      - "http.cors.allow-origin=*"
+      - "http.cors.allow-origin='*'"
       
       # HIGH-PERFORMANCE VECTOR SEARCH OPTIMIZATIONS
       - "indices.memory.index_buffer_size=35%"        # More memory for vector indexing
-      - "indices.memory.min_shard_index_buffer_size=64mb"  # Minimum buffer size
+      - "indices.memory.min_index_buffer_size=64mb"  # Minimum buffer size
       
       # Thread pools optimized for high performance
       - "thread_pool.search.queue_size=10000"         # High search concurrency
@@ -32,7 +32,7 @@ services:
       - "thread_pool.get.queue_size=2000"             # Document retrieval
       
       # Disk and allocation settings
-      - "cluster.routing.allocation.disk.threshold.enabled=true"
+      - "cluster.routing.allocation.disk.threshold_enabled=true"
       - "cluster.routing.allocation.disk.watermark.low=85%"
       - "cluster.routing.allocation.disk.watermark.high=90%"
       - "cluster.routing.allocation.disk.watermark.flood_stage=95%"
@@ -56,8 +56,8 @@ services:
           memory: 12G        # Total container memory (6GB heap + 6GB system)
           cpus: '6'          # CPU limit
         reservations:
-          memory: 8G         # Minimum memory reservation
-          cpus: '4'          # Minimum CPU reservation
+          memory: 6G         # Minimum memory reservation
+          cpus: '2'          # Minimum CPU reservation
     
     # Optimized health check for vector search workloads
     healthcheck:
