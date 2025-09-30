@@ -39,7 +39,7 @@ class IndexManager:
         )
         
         self.current_index = None
-        self.config_file = Path("index_config.json")
+        self.config_file = Path("config/index_config.json")
         self.load_config()
     
     def load_config(self):

@@ -91,7 +91,7 @@ def load_index_model_mappings():
     import json
     from pathlib import Path
     
-    mapping_file = Path("index_model_mappings.json")
+    mapping_file = Path("config/index_model_mappings.json")
     if mapping_file.exists():
         try:
             with open(mapping_file, 'r') as f:
@@ -102,7 +102,7 @@ def load_index_model_mappings():
             logger.error(f"Failed to load index model mappings: {e}")
             return False
     else:
-        logger.warning("index_model_mappings.json not found")
+        logger.warning("config/index_model_mappings.json not found")
         return False
 
 # Load mappings on module import
@@ -623,7 +623,7 @@ def _save_index_mappings():
     import json
     from pathlib import Path
     
-    mappings_file = Path('index_model_mappings.json')
+    mappings_file = Path('config/index_model_mappings.json')
     try:
         with open(mappings_file, 'w') as f:
             json.dump(index_model_mapping, f, indent=2)
@@ -638,7 +638,7 @@ def _load_index_mappings():
     from pathlib import Path
     global index_model_mapping
     
-    mappings_file = Path('index_model_mappings.json')
+    mappings_file = Path('config/index_model_mappings.json')
     if mappings_file.exists():
         try:
             with open(mappings_file, 'r') as f:

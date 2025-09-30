@@ -118,7 +118,7 @@ async def startup_event():
         if not current_index:
             error_msg = "❌ CRITICAL: No current index configured! API cannot start without proper index configuration."
             logger.error(error_msg)
-            logger.error("💡 Please set a current index using the frontend or configure index_config.json")
+            logger.error("💡 Please set a current index using the frontend or configure config/index_config.json")
             logger.error("💡 Available indexes can be checked via the /indexes endpoint")
             raise ValueError(error_msg)
             

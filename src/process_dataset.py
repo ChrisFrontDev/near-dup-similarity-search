@@ -234,7 +234,7 @@ def main():
     else:
         # Load current index from config file
         import json
-        config_file = Path("index_config.json")
+        config_file = Path("config/index_config.json")
         if config_file.exists():
             with open(config_file, 'r') as f:
                 config = json.load(f)
@@ -242,13 +242,13 @@ def main():
                 if target_index:
                     logger.info(f"Using current index from config: {target_index}")
                 else:
-                    logger.error("❌ No 'current_index' found in index_config.json")
+                    logger.error("❌ No 'current_index' found in config/index_config.json")
                     logger.info("💡 Please specify --target-index parameter or fix your config file")
                     return
         else:
-            logger.error("❌ No target index specified and no index_config.json found")
+            logger.error("❌ No target index specified and no config/index_config.json found")
             logger.info("💡 Please specify --target-index parameter")
-            logger.info("💡 Available indexes: python -c \"import json; print(list(json.load(open('index_model_mappings.json')).keys()))\"")
+            logger.info("💡 Available indexes: python -c \"import json; print(list(json.load(open('config/index_model_mappings.json')).keys()))\"")
             return
     
     # Get model configuration for this index
