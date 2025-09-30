@@ -7,10 +7,12 @@ Processes large datasets with ensemble features (DINOv2 + CLIP) using bulk opera
 import logging
 import argparse
 from pathlib import Path
-from typing import List, Tuple, Optional, Dict, Any
+from typing import List, Tuple, Optional, Dict, Any, Union
 import time
 import numpy as np
 from tqdm import tqdm
+import gc
+import torch
 
 from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
 from config import settings
@@ -30,11 +32,45 @@ def collect_image_paths(dataset_path: Path) -> List[Path]:
     
     return sorted(image_paths)
 
+def batch_check_existing_images(enhanced_engine, image_paths: List[Path]) -> set:
+    """Check which images already exist in the index using a single batch query."""
+    if not image_paths:
+        return set()
+    
+    try:
+        # Create batch query for all paths at once
+        path_strings = [str(path) for path in image_paths]
+        response = enhanced_engine.vector_store.es.search(
+            index=enhanced_engine.vector_store.index_name,
+            body={
+                "query": {
+                    "terms": {"image_path": path_strings}
+                },
+                "_source": ["image_path"],
+                "size": len(path_strings)
+            }
+        )
+        
+        existing_paths = set()
+        for hit in response['hits']['hits']:
+            existing_paths.add(hit['_source']['image_path'])
+        
+        logger.info(f"Found {len(existing_paths)} existing images out of {len(image_paths)} checked")
+        return existing_paths
+        
+    except Exception as e:
+        logger.error(f"Error batch checking existing images: {e}")
+        return set()  # If check fails, process all images
+
+
 def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
                             image_paths: List[Path],
                             batch_size: int = 50,
-                            check_duplicates: bool = True) -> Dict[str, int]:
-    """Process images in batches for better performance."""
+                            check_duplicates: bool = True,
+                            num_workers: int = None,
+                            feature_batch_size: int = 16,
+                            memory_efficient: bool = False) -> Dict[str, int]:
+    """Process images in batches with optimized duplicate checking and batch feature extraction."""
     
     total_images = len(image_paths)
     processed = 0
@@ -43,51 +79,90 @@ def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
     
     logger.info(f"Processing {total_images} images in batches of {batch_size}")
     
+    # Auto-detect number of workers if not specified
+    if num_workers is None:
+        import multiprocessing
+        num_workers = min(4, multiprocessing.cpu_count())
+    logger.info(f"Using {num_workers} workers for parallel processing")
+    
     # Process in batches
     for i in tqdm(range(0, total_images, batch_size), desc="Processing batches"):
         batch_paths = image_paths[i:i + batch_size]
         batch_start_time = time.time()
         
-        # Extract features for entire batch
+        # Batch duplicate check - MUCH faster than individual checks
+        existing_paths = set()
+        if check_duplicates:
+            existing_paths = batch_check_existing_images(enhanced_engine, batch_paths)
+        
+        # Filter out existing images
+        new_images = [path for path in batch_paths if str(path) not in existing_paths]
+        batch_skipped = len(batch_paths) - len(new_images)
+        
+        if not new_images:
+            skipped += batch_skipped
+            logger.info(f"Batch {i//batch_size + 1}: All {batch_skipped} images already exist, skipping")
+            continue
+        
+        # Process new images with optimized batch feature extraction
         batch_data = []
         batch_processed = 0
-        batch_skipped = 0
         batch_errors = 0
         
-        for image_path in batch_paths:
-            try:
-                # Check if image already exists (simple duplicate check)
-                if check_duplicates:
-                    # Quick check: search for exact path match
-                    existing = enhanced_engine.vector_store.es.search(
-                        index=enhanced_engine.vector_store.index_name,
-                        body={
-                            "query": {"term": {"image_path": str(image_path)}},
-                            "size": 1
-                        }
-                    )
-                    if existing['hits']['total']['value'] > 0:
-                        batch_skipped += 1
-                        continue
-                
-                # Extract enhanced features
-                features = enhanced_engine.feature_extractor.extract_features(image_path)
-                
-                # Prepare metadata
-                metadata = {
-                    'category': image_path.parent.name,
-                    'source_directory': str(image_path.parent),
-                    'filename': image_path.name,
-                    'extractor_type': 'ensemble',
-                    'feature_dimension': len(features)
-                }
-                
-                batch_data.append((str(image_path), features, metadata))
-                batch_processed += 1
-                
-            except Exception as e:
-                logger.error(f"Error processing {image_path}: {e}")
-                batch_errors += 1
+        # Use batch feature extraction for better performance
+        try:
+            # Extract features for all images in the batch at once
+            effective_batch_size = feature_batch_size
+            if memory_efficient and len(new_images) > feature_batch_size:
+                # For memory efficiency, use smaller batches
+                effective_batch_size = min(8, feature_batch_size)
+            
+            batch_features = enhanced_engine.feature_extractor.extract_features_batch(
+                new_images, max_batch_size=min(effective_batch_size, len(new_images))
+            )
+            
+            # Process results
+            for image_path, features in zip(new_images, batch_features):
+                if features is not None:
+                    # Prepare metadata
+                    metadata = {
+                        'category': image_path.parent.name,
+                        'source_directory': str(image_path.parent),
+                        'filename': image_path.name,
+                        'extractor_type': 'ensemble',
+                        'feature_dimension': len(features)
+                    }
+                    
+                    batch_data.append((str(image_path), features, metadata))
+                    batch_processed += 1
+                else:
+                    logger.error(f"Failed to extract features for {image_path}")
+                    batch_errors += 1
+                    
+        except Exception as e:
+            logger.error(f"Batch feature extraction failed, falling back to individual processing: {e}")
+            
+            # Fallback to individual processing if batch fails
+            for image_path in new_images:
+                try:
+                    # Extract enhanced features
+                    features = enhanced_engine.feature_extractor.extract_features(image_path)
+                    
+                    # Prepare metadata
+                    metadata = {
+                        'category': image_path.parent.name,
+                        'source_directory': str(image_path.parent),
+                        'filename': image_path.name,
+                        'extractor_type': 'ensemble',
+                        'feature_dimension': len(features)
+                    }
+                    
+                    batch_data.append((str(image_path), features, metadata))
+                    batch_processed += 1
+                    
+                except Exception as e2:
+                    logger.error(f"Error processing {image_path}: {e2}")
+                    batch_errors += 1
         
         # Bulk index the batch
         if batch_data:
@@ -107,6 +182,12 @@ def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
         if batch_processed > 0:
             avg_time = batch_time / batch_processed
             logger.info(f"Batch avg time: {avg_time:.2f}s per image")
+        
+        # Memory cleanup for large datasets
+        if memory_efficient:
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
     
     return {
         'processed': processed,
@@ -119,13 +200,18 @@ def main():
     parser = argparse.ArgumentParser(description="Process dataset with enhanced features")
     parser.add_argument("--dataset-path", type=str, default="dataset",
                        help="Path to dataset directory")
+    parser.add_argument("--target-index", type=str, default=None,
+                       help="Target Elasticsearch index (if not specified, uses current index from config)")
     parser.add_argument("--batch-size", type=int, default=50,
                        help="Number of images to process in each batch")
     parser.add_argument("--no-duplicates-check", action="store_true",
                        help="Skip duplicate checking for faster processing")
-    parser.add_argument("--ensemble-models", nargs="+", default=["dinov2", "clip"],
-                       choices=["dinov2", "clip"],
-                       help="Models to use in ensemble")
+    parser.add_argument("--feature-batch-size", type=int, default=16,
+                       help="Batch size for feature extraction (affects GPU memory usage)")
+    parser.add_argument("--num-workers", type=int, default=None,
+                       help="Number of parallel workers (default: auto-detect)")
+    parser.add_argument("--memory-efficient", action="store_true",
+                       help="Use memory-efficient processing for large datasets")
     
     args = parser.parse_args()
     
@@ -134,10 +220,57 @@ def main():
         logger.error(f"Dataset directory not found: {dataset_path}")
         return
     
-    # Initialize enhanced search engine with new model factory
+    # Initialize enhanced search engine with correct model configuration
     logger.info("Initializing enhanced search engine...")
+    
+    # Load current index configuration
+    from model_factory import load_index_model_mappings, index_model_mapping
+    load_index_model_mappings()  # Refresh mappings
+    
+    # Determine the index to use - NO FALLBACKS!
+    if args.target_index:
+        target_index = args.target_index
+        logger.info(f"Using target index from command line: {target_index}")
+    else:
+        # Load current index from config file
+        import json
+        config_file = Path("index_config.json")
+        if config_file.exists():
+            with open(config_file, 'r') as f:
+                config = json.load(f)
+                target_index = config.get('current_index')
+                if target_index:
+                    logger.info(f"Using current index from config: {target_index}")
+                else:
+                    logger.error("❌ No 'current_index' found in index_config.json")
+                    logger.info("💡 Please specify --target-index parameter or fix your config file")
+                    return
+        else:
+            logger.error("❌ No target index specified and no index_config.json found")
+            logger.info("💡 Please specify --target-index parameter")
+            logger.info("💡 Available indexes: python -c \"import json; print(list(json.load(open('index_model_mappings.json')).keys()))\"")
+            return
+    
+    # Get model configuration for this index
+    if target_index in index_model_mapping:
+        model_configs = index_model_mapping[target_index]
+        logger.info(f"✅ Found model configuration for index '{target_index}': {model_configs}")
+        
+        # Validate that all model configs exist
+        from model_factory import AVAILABLE_MODELS
+        missing_models = [m for m in model_configs if m not in AVAILABLE_MODELS]
+        if missing_models:
+            logger.error(f"❌ Missing model configurations: {missing_models}")
+            return
+            
+    else:
+        logger.error(f"❌ No model configuration found for index '{target_index}'")
+        logger.info(f"📋 Available indexes: {list(index_model_mapping.keys())}")
+        return
+    
     config = SearchConfig(
         use_configurable_models=True,  # Use new model factory
+        model_configs=model_configs,   # Use correct models from index config
         use_ensemble=False,  # Disable legacy ensemble
         similarity_metric="weighted",
         enable_category_boost=True
@@ -146,7 +279,7 @@ def main():
     enhanced_engine = EnhancedSimilaritySearchEngine(
         search_config=config,
         device=settings.device,
-        es_index="teste_woman_only10k"
+        es_index=target_index
     )
     
     # Collect all image paths
@@ -176,7 +309,10 @@ def main():
         enhanced_engine,
         image_paths,
         batch_size=args.batch_size,
-        check_duplicates=not args.no_duplicates_check
+        check_duplicates=not args.no_duplicates_check,
+        num_workers=args.num_workers,
+        feature_batch_size=args.feature_batch_size,
+        memory_efficient=args.memory_efficient
     )
     
     total_time = time.time() - start_time

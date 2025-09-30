@@ -5,7 +5,7 @@ Supports DINOv2 variants, SigLIP, EVA-02, and CLIP models.
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Union
 from pathlib import Path
 
 import torch
@@ -84,6 +84,29 @@ AVAILABLE_MODELS = {
 # Global index to model mapping (populated dynamically from JSON file)
 # NO MORE HARDCODED MAPPINGS - Everything is dynamic now!
 index_model_mapping = {}
+
+def load_index_model_mappings():
+    """Load index model mappings from JSON file."""
+    global index_model_mapping
+    import json
+    from pathlib import Path
+    
+    mapping_file = Path("index_model_mappings.json")
+    if mapping_file.exists():
+        try:
+            with open(mapping_file, 'r') as f:
+                index_model_mapping = json.load(f)
+            logger.info(f"Loaded model mappings for {len(index_model_mapping)} indexes")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to load index model mappings: {e}")
+            return False
+    else:
+        logger.warning("index_model_mappings.json not found")
+        return False
+
+# Load mappings on module import
+load_index_model_mappings()
 
 class ConfigurableFeatureExtractor:
     """
@@ -280,6 +303,140 @@ class ConfigurableFeatureExtractor:
             fused_features = self._fuse_features(feature_dict)
         
         return fused_features.tolist()
+    
+    @torch.no_grad()
+    def extract_features_batch(self, images: List[Union[str, Path, Image.Image]], 
+                              max_batch_size: int = 16) -> List[List[float]]:
+        """
+        Extract features from a batch of images for better performance.
+        
+        Args:
+            images: List of image paths or PIL Images
+            max_batch_size: Maximum number of images to process at once
+            
+        Returns:
+            List of feature vectors for each image
+        """
+        if not images:
+            return []
+        
+        results = []
+        total_batches = (len(images) + max_batch_size - 1) // max_batch_size
+        
+        for batch_idx in range(total_batches):
+            start_idx = batch_idx * max_batch_size
+            end_idx = min((batch_idx + 1) * max_batch_size, len(images))
+            batch_images = images[start_idx:end_idx]
+            
+            # Load and preprocess batch of images
+            batch_pil_images = []
+            for image in batch_images:
+                try:
+                    if isinstance(image, (str, Path)):
+                        image_path = Path(image)
+                        if not image_path.is_file():
+                            logger.error(f"Image file not found: {image_path}")
+                            results.append(None)
+                            continue
+                        img = Image.open(image_path).convert("RGB")
+                    elif isinstance(image, Image.Image):
+                        img = image.convert("RGB")
+                    else:
+                        logger.error(f"Invalid image type: {type(image)}")
+                        results.append(None)
+                        continue
+                    
+                    batch_pil_images.append(img)
+                    
+                except Exception as e:
+                    logger.error(f"Error loading image {image}: {e}")
+                    results.append(None)
+                    continue
+            
+            if not batch_pil_images:
+                # All images in batch failed to load
+                continue
+            
+            # Extract features for each model in batch
+            batch_feature_dicts = [{} for _ in range(len(batch_pil_images))]
+            
+            for model_key in self.model_configs.keys():
+                try:
+                    # Process batch of images through this model
+                    batch_features = self._extract_features_batch_from_model(model_key, batch_pil_images)
+                    
+                    for i, features in enumerate(batch_features):
+                        if features is not None:
+                            batch_feature_dicts[i][model_key] = features
+                            
+                except Exception as e:
+                    logger.error(f"Failed to extract batch features from {model_key}: {e}")
+            
+            # Fuse features for each image in batch
+            for feature_dict in batch_feature_dicts:
+                try:
+                    if len(feature_dict) == 0:
+                        # No successful feature extractions
+                        results.append(None)
+                    elif len(feature_dict) == 1:
+                        # Single model - no fusion needed
+                        fused_features = list(feature_dict.values())[0]
+                        results.append(fused_features.tolist())
+                    else:
+                        # Multiple models - apply fusion
+                        fused_features = self._fuse_features(feature_dict)
+                        results.append(fused_features.tolist())
+                        
+                except Exception as e:
+                    logger.error(f"Error fusing features: {e}")
+                    results.append(None)
+        
+        return results
+    
+    def _extract_features_batch_from_model(self, model_key: str, images: List[Image.Image]) -> List[Optional[np.ndarray]]:
+        """Extract features from a batch of images using a specific model."""
+        if not images:
+            return []
+        
+        try:
+            # Preprocess batch of images
+            if model_key.startswith('clip'):
+                # CLIP models use processor for batch processing
+                inputs = self.processors[model_key](images=images, return_tensors="pt").to(self.device)
+                with torch.no_grad():
+                    batch_features = self.models[model_key](**inputs).last_hidden_state.mean(dim=1).cpu().numpy()
+            else:
+                # Other models (DINOv2, etc.)
+                batch_tensors = []
+                for img in images:
+                    input_tensor = self.processors[model_key](images=img, return_tensors="pt")["pixel_values"].to(self.device)
+                    batch_tensors.append(input_tensor)
+                
+                # Stack tensors for batch processing
+                batch_tensor = torch.cat(batch_tensors, dim=0)
+                
+                with torch.no_grad():
+                    batch_features = self.models[model_key](batch_tensor).squeeze().cpu().numpy()
+                    
+                    # Ensure 2D array (batch_size, feature_dim)
+                    if batch_features.ndim == 1 and len(images) == 1:
+                        batch_features = batch_features.reshape(1, -1)
+            
+            # Split batch results into individual feature vectors
+            return [batch_features[i] for i in range(len(images))]
+            
+        except Exception as e:
+            logger.error(f"Batch feature extraction failed for {model_key}: {e}")
+            # Fallback to individual processing
+            results = []
+            for img in images:
+                try:
+                    features = self._extract_features_from_model(model_key, img)
+                    results.append(features)
+                except Exception as e2:
+                    logger.error(f"Individual fallback also failed for {model_key}: {e2}")
+                    results.append(None)
+            return results
     
     def _fuse_features(self, feature_dict: Dict[str, np.ndarray]) -> np.ndarray:
         """Fuse features from multiple models."""
