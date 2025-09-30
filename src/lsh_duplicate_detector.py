@@ -262,7 +262,11 @@ class LSHDuplicateDetector:
             else:
                 uncached_candidates.append(candidate_id)
         
-        # OPTIMIZATION 2: Process cached candidates first (fast path)
+        # OPTIMIZATION 2: Process cached candidates with batch metadata fetching
+        cached_above_threshold = []
+        cached_metadata_needed = []
+        
+        # First pass: compute similarities for cached candidates
         for candidate_id in cached_candidates:
             try:
                 candidate_features = self.feature_cache[candidate_id]
@@ -273,38 +277,43 @@ class LSHDuplicateDetector:
                     np.linalg.norm(query_features_np) * np.linalg.norm(candidate_features_np) + 1e-8
                 )
                 
-                # Only include if above exact threshold
+                # Only collect metadata for candidates above threshold
                 if similarity >= self.config.exact_threshold:
-                    # BUGFIX: Get full document data for cached candidates
-                    try:
-                        doc = self.vector_store.es.get(
-                            index=self.vector_store.index_name,
-                            id=candidate_id,
-                            _source=["image_path", "metadata"]
-                        )
-                        verified_duplicates.append({
-                            'id': candidate_id,
-                            'score': float(similarity),
-                            'enhanced_score': float(similarity),
-                            'image_path': doc['_source'].get('image_path', 'unknown'),
-                            'metadata': doc['_source'].get('metadata', {}),
-                            'features': candidate_features,
-                            'from_cache': True  # Mark as from cache
-                        })
-                    except Exception as meta_error:
-                        # Fallback: create entry without metadata
-                        verified_duplicates.append({
-                            'id': candidate_id,
-                            'score': float(similarity),
-                            'enhanced_score': float(similarity),
-                            'image_path': f'cached_document_{candidate_id}',
-                            'metadata': {},
-                            'features': candidate_features,
-                            'from_cache': True
-                        })
+                    cached_above_threshold.append((candidate_id, similarity, candidate_features))
+                    cached_metadata_needed.append(candidate_id)
                     
             except Exception as e:
                 logger.warning(f"Error verifying cached candidate {candidate_id}: {e}")
+        
+        # PERFORMANCE OPTIMIZATION: Batch fetch metadata for cached candidates
+        cached_metadata = {}
+        if cached_metadata_needed:
+            try:
+                docs_response = self.vector_store.es.mget(
+                    index=self.vector_store.index_name,
+                    body={"ids": cached_metadata_needed},
+                    _source=["image_path", "metadata"]
+                )
+                
+                for doc_response in docs_response['docs']:
+                    if doc_response.get('found', False):
+                        cached_metadata[doc_response['_id']] = doc_response['_source']
+                        
+            except Exception as e:
+                logger.warning(f"Batch metadata fetch failed for cached candidates: {e}")
+        
+        # Build results for cached candidates
+        for candidate_id, similarity, candidate_features in cached_above_threshold:
+            metadata_doc = cached_metadata.get(candidate_id, {})
+            verified_duplicates.append({
+                'id': candidate_id,
+                'score': float(similarity),
+                'enhanced_score': float(similarity),
+                'image_path': metadata_doc.get('image_path', f'cached_document_{candidate_id}'),
+                'metadata': metadata_doc.get('metadata', {}),
+                'features': candidate_features,
+                'from_cache': True  # Mark as from cache
+            })
         
         # OPTIMIZATION 3: Batch fetch uncached candidates (if any)
         if uncached_candidates:

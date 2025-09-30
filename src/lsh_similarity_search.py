@@ -312,10 +312,8 @@ class LSHSimilaritySearchEngine:
         try:
             docs_response = self.vector_store.es.mget(
                 index=self.vector_store.index_name,
-                body={
-                    "ids": candidates,
-                    "_source": ["image_path", "features", "metadata", "image_name", "timestamp"]
-                }
+                body={"ids": candidates},
+                _source=["image_path", "features", "metadata", "image_name", "timestamp"]
             )
         except Exception as e:
             logger.error(f"Batch ES fetch failed: {e}")
