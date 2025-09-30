@@ -514,14 +514,37 @@ class ConfigurableFeatureExtractor:
             return []
         
         try:
-            # Preprocess batch of images
+            # Preprocess batch of images based on model type
             if model_key.startswith('clip'):
                 # CLIP models use processor for batch processing
                 inputs = self.processors[model_key](images=images, return_tensors="pt").to(self.device)
                 with torch.no_grad():
                     batch_features = self.models[model_key](**inputs).last_hidden_state.mean(dim=1).cpu().numpy()
+            elif model_key.startswith('eva02'):
+                # EVA-02 models need manual preprocessing (no processor)
+                import torchvision.transforms as transforms
+                transform = transforms.Compose([
+                    transforms.Resize((448, 448)),
+                    transforms.ToTensor(),
+                    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+                ])
+                
+                batch_tensors = []
+                for img in images:
+                    input_tensor = transform(img).unsqueeze(0).to(self.device)
+                    batch_tensors.append(input_tensor)
+                
+                # Stack tensors for batch processing
+                batch_tensor = torch.cat(batch_tensors, dim=0)
+                
+                with torch.no_grad():
+                    batch_features = self.models[model_key](batch_tensor).squeeze().cpu().numpy()
+                    
+                    # Ensure 2D array (batch_size, feature_dim)
+                    if batch_features.ndim == 1 and len(images) == 1:
+                        batch_features = batch_features.reshape(1, -1)
             else:
-                # Other models (DINOv2, etc.)
+                # Other models (DINOv2, SigLIP) that have processors
                 batch_tensors = []
                 for img in images:
                     input_tensor = self.processors[model_key](images=img, return_tensors="pt")["pixel_values"].to(self.device)
