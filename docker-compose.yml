@@ -5,10 +5,42 @@ services:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
     container_name: elasticsearch-similarity-search
     environment:
+      # Basic single-node configuration
+      - node.name=elasticsearch-similarity-search
+      - cluster.name=similarity-search-cluster
       - discovery.type=single-node
+      
+      # Security disabled for development
       - xpack.security.enabled=false
       - xpack.security.enrollment.enabled=false
-      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      
+      # OPTIMIZED MEMORY ALLOCATION (Development: 6GB heap)
+      - "ES_JAVA_OPTS=-Xms6g -Xmx6g -XX:+UseG1GC -XX:G1HeapRegionSize=32m -XX:+UseStringDeduplication"
+      
+      # Network configuration
+      - "network.host=0.0.0.0"
+      - "http.cors.enabled=true"
+      - "http.cors.allow-origin=*"
+      
+      # HIGH-PERFORMANCE VECTOR SEARCH OPTIMIZATIONS
+      - "indices.memory.index_buffer_size=35%"        # More memory for vector indexing
+      - "indices.memory.min_shard_index_buffer_size=64mb"  # Minimum buffer size
+      
+      # Thread pools optimized for high performance
+      - "thread_pool.search.queue_size=10000"         # High search concurrency
+      - "thread_pool.write.queue_size=10000"          # High indexing throughput  
+      - "thread_pool.get.queue_size=2000"             # Document retrieval
+      
+      # Disk and allocation settings
+      - "cluster.routing.allocation.disk.threshold.enabled=true"
+      - "cluster.routing.allocation.disk.watermark.low=85%"
+      - "cluster.routing.allocation.disk.watermark.high=90%"
+      - "cluster.routing.allocation.disk.watermark.flood_stage=95%"
+      
+      # Circuit breakers for stability under load
+      - "indices.breaker.total.limit=80%"
+      - "indices.breaker.fielddata.limit=35%"
+      - "indices.breaker.request.limit=35%"
     ports:
       - "9200:9200"
       - "9300:9300"
@@ -16,11 +48,24 @@ services:
       - elasticsearch_data:/usr/share/elasticsearch/data
     networks:
       - similarity-search-network
+    
+    # Resource limits for consistent performance
+    deploy:
+      resources:
+        limits:
+          memory: 12G        # Total container memory (6GB heap + 6GB system)
+          cpus: '6'          # CPU limit
+        reservations:
+          memory: 8G         # Minimum memory reservation
+          cpus: '4'          # Minimum CPU reservation
+    
+    # Optimized health check for vector search workloads
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health?local=true&timeout=5s || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
+      start_period: 90s     # More time for initial startup with larger heap
 
   kibana:
     image: docker.elastic.co/kibana/kibana:8.11.0

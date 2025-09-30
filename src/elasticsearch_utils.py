@@ -47,7 +47,20 @@ class ElasticsearchVectorStore:
         self.es = Elasticsearch(
             [es_url],
             verify_certs=False,
-            ssl_show_warn=False
+            ssl_show_warn=False,
+            # High-performance connection pool
+            maxsize=50,  # Larger connection pool for better concurrency
+            max_retries=3,
+            retry_on_timeout=True,
+            timeout=45,  # Longer timeout for complex vector queries
+            # Performance optimizations
+            http_compress=True,  # Enable HTTP compression (30% bandwidth savings)
+            sniff_on_start=False,  # Disable node discovery for single node
+            sniff_on_connection_fail=False,
+            sniff_timeout=0.1,
+            # Connection management
+            dead_timeout=60,
+            max_timeout=120
         )
         
         logger.info(f"Connected to Elasticsearch at {self.host}:{self.port}")
@@ -77,29 +90,96 @@ class ElasticsearchVectorStore:
                 "mappings": {
                     "properties": {
                         "image_path": {
-                            "type": "keyword"
+                            "type": "keyword",
+                            "store": True  # Store for faster retrieval
                         },
                         "image_name": {
-                            "type": "text"
+                            "type": "text",
+                            "analyzer": "standard",
+                            "store": True,
+                            "fields": {
+                                "keyword": {
+                                    "type": "keyword",
+                                    "ignore_above": 256
+                                },
+                                "ngram": {
+                                    "type": "text",
+                                    "analyzer": "ngram_analyzer"
+                                }
+                            }
                         },
                         "features": {
                             "type": "dense_vector",
                             "dims": feature_dimension,
                             "index": True,
-                            "similarity": "cosine"
+                            "similarity": "cosine",
+                            "index_options": {
+                                "type": "hnsw",
+                                "m": 24,  # Higher connectivity for better accuracy
+                                "ef_construction": 300,  # Higher quality construction
+                                "max_connections": 48  # Optimized for performance
+                            }
                         },
                         "metadata": {
                             "type": "object",
-                            "dynamic": True
+                            "dynamic": True,
+                            "properties": {
+                                "file_size": {"type": "long", "doc_values": True},
+                                "image_width": {"type": "integer", "doc_values": True},
+                                "image_height": {"type": "integer", "doc_values": True},
+                                "format": {"type": "keyword", "doc_values": True},
+                                "created_date": {"type": "date"},
+                                "processed_date": {"type": "date"},
+                                "quality_score": {"type": "float", "doc_values": True},
+                                "tags": {"type": "keyword"},
+                                "source_directory": {"type": "keyword"},
+                                "processing_time_ms": {"type": "float"}
+                            }
                         },
                         "timestamp": {
-                            "type": "date"
+                            "type": "date",
+                            "format": "strict_date_optional_time||epoch_millis"
                         }
                     }
                 },
                 "settings": {
                     "number_of_shards": 1,
-                    "number_of_replicas": 0
+                    "number_of_replicas": 0,
+                    "refresh_interval": "10s",  # Faster refresh for real-time performance
+                    "index.merge.policy.max_merged_segment": "5gb",
+                    "index.translog.flush_threshold_size": "1gb",
+                    "index.codec": "best_compression",  # Better compression for vectors
+                    "index.mapping.total_fields.limit": 2000,
+                    "index.max_result_window": 100000,  # For large result sets
+                    
+                    # Advanced performance settings
+                    "index.merge.policy.segments_per_tier": 8,
+                    "index.merge.policy.max_merge_at_once": 8,
+                    "index.translog.sync_interval": "5s",
+                    
+                    # Search performance optimizations
+                    "index.search.slowlog.threshold.query.warn": "2s",
+                    "index.search.slowlog.threshold.query.info": "1s",
+                    "index.search.slowlog.threshold.fetch.warn": "1s",
+                    "index.indexing.slowlog.threshold.index.warn": "5s",
+                    
+                    # Text analysis for better search
+                    "analysis": {
+                        "analyzer": {
+                            "ngram_analyzer": {
+                                "type": "custom",
+                                "tokenizer": "standard",
+                                "filter": ["lowercase", "ngram_filter"]
+                            }
+                        },
+                        "filter": {
+                            "ngram_filter": {
+                                "type": "ngram",
+                                "min_gram": 2,
+                                "max_gram": 8
+                            }
+                        }
+                    }
                 }
             }
             
@@ -164,9 +244,35 @@ class ElasticsearchVectorStore:
             }
             actions.append(doc)
         
-        # Execute bulk operation
-        success, failed = bulk(self.es, actions, refresh=True)
-        logger.info(f"Bulk indexed {success} documents, {len(failed)} failed")
+        # Execute optimized bulk operation with better error handling
+        success_count = 0
+        failed_actions = []
+        
+        try:
+            # Use bulk with high-performance parameters
+            for success, info in bulk(
+                self.es, 
+                actions, 
+                index=self.index_name,
+                chunk_size=750,  # Larger chunks for better throughput
+                request_timeout=90,  # Longer timeout for large batches
+                max_retries=3,
+                initial_backoff=2,
+                max_backoff=300,  # Shorter max backoff
+                refresh='wait_for',  # More efficient than refresh=True
+                raise_on_error=False,  # Don't fail entire batch on single doc error
+                raise_on_exception=False
+            ):
+                if success:
+                    success_count += 1
+                else:
+                    failed_actions.append(info)
+                    
+        except Exception as bulk_error:
+            logger.error(f"Bulk operation failed: {bulk_error}")
+            failed_actions.append({"error": str(bulk_error)})
+        
+        logger.info(f"Bulk indexed {success_count} documents, {len(failed_actions)} failed")
         
         # Return the IDs (this is a simplified approach)
         return [f"bulk_{i}" for i in range(len(image_data))]
@@ -190,17 +296,31 @@ class ElasticsearchVectorStore:
         k = k or settings.max_results
         min_score = min_score or settings.similarity_threshold
         
-        # Build query using the new KNN body parameter format
-        # Cap num_candidates at Elasticsearch's maximum limit of 10000
-        num_candidates = min(k * 10, 10000)
+        # Build optimized KNN query with dynamic parameters
+        # Adaptive num_candidates based on index size and search requirements
+        doc_count = self.get_document_count()
+        
+        # Dynamic num_candidates calculation for better accuracy vs speed tradeoff
+        if doc_count < 1000:
+            num_candidates = min(doc_count, k * 20)
+        elif doc_count < 10000:
+            num_candidates = min(k * 50, 5000)
+        else:
+            num_candidates = min(k * 100, 10000)
+        
         search_body = {
             "knn": {
                 "field": "features",
                 "query_vector": query_features.tolist() if isinstance(query_features, np.ndarray) else query_features,
                 "k": k,
-                "num_candidates": num_candidates
+                "num_candidates": num_candidates,
+                # Add dynamic ef parameter for HNSW
+                "similarity": min_score  # Use similarity threshold
             },
-            "size": k
+            "size": k,
+            "_source": {
+                "excludes": ["features"]  # Exclude large vector from response unless needed
+            }
         }
         
         # Add exclusion filter if specified
@@ -313,3 +433,62 @@ class ElasticsearchVectorStore:
                 "mapping": {},
                 "error": f"Error: {e}"
             }
+    
+    def get_performance_metrics(self) -> Dict[str, Any]:
+        """Get comprehensive performance metrics for optimization."""
+        try:
+            # Node stats for performance monitoring
+            node_stats = self.es.nodes.stats(metric=['jvm', 'process', 'indices'])
+            cluster_stats = self.es.cluster.stats()
+            
+            # Extract key performance indicators
+            node_info = list(node_stats['nodes'].values())[0]
+            
+            metrics = {
+                "cluster_health": self.es.cluster.health(),
+                "memory": {
+                    "heap_used_percent": node_info['jvm']['mem']['heap_used_percent'],
+                    "heap_used": node_info['jvm']['mem']['heap_used_in_bytes'],
+                    "heap_max": node_info['jvm']['mem']['heap_max_in_bytes']
+                },
+                "indices": {
+                    "search_time_ms": node_info['indices']['search']['query_time_in_millis'],
+                    "search_total": node_info['indices']['search']['query_total'],
+                    "indexing_time_ms": node_info['indices']['indexing']['index_time_in_millis'],
+                    "indexing_total": node_info['indices']['indexing']['index_total']
+                },
+                "disk_usage": {
+                    "available_bytes": node_info.get('fs', {}).get('total', {}).get('available_in_bytes', 0),
+                    "used_bytes": node_info.get('fs', {}).get('total', {}).get('used_in_bytes', 0)
+                },
+                "performance_recommendations": self._get_performance_recommendations(node_info)
+            }
+            
+            return metrics
+        except Exception as e:
+            logger.error(f"Error getting performance metrics: {e}")
+            return {"error": str(e)}
+    
+    def _get_performance_recommendations(self, node_info: Dict) -> List[str]:
+        """Generate performance recommendations based on metrics."""
+        recommendations = []
+        
+        # Memory recommendations
+        heap_used_percent = node_info.get('jvm', {}).get('mem', {}).get('heap_used_percent', 0)
+        if heap_used_percent > 85:
+            recommendations.append("⚠️ Heap memory usage high (>85%). Consider increasing heap size or optimizing queries.")
+        
+        # Search performance recommendations
+        indices_stats = node_info.get('indices', {})
+        search_stats = indices_stats.get('search', {})
+        
+        if search_stats.get('query_total', 0) > 0:
+            avg_search_time = search_stats.get('query_time_in_millis', 0) / search_stats.get('query_total', 1)
+            if avg_search_time > 100:
+                recommendations.append("🔍 Average search time high (>100ms). Consider optimizing vector search parameters.")
+        
+        # Index recommendations
+        if not recommendations:
+            recommendations.append("✅ Performance looks good! No immediate optimizations needed.")
+        
+        return recommendations
