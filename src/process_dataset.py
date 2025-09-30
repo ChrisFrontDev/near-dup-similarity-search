@@ -224,8 +224,8 @@ def main():
     logger.info("Initializing CLEAN search engine...")
     
     # Load current index configuration
-    from .model_factory import load_index_model_mappings, index_model_mapping
-    load_index_model_mappings()  # Refresh mappings
+    from .model_factory import _mapping_manager
+    _mapping_manager.reload_from_file()  # Refresh mappings
     
     # Determine the index to use - NO FALLBACKS!
     if args.target_index:
@@ -252,8 +252,8 @@ def main():
             return
     
     # Get model configuration for this index
-    if target_index in index_model_mapping:
-        model_configs = index_model_mapping[target_index]
+    if _mapping_manager.has_mapping(target_index):
+        model_configs = _mapping_manager.get_mapping(target_index)
         logger.info(f"✅ Found model configuration for index '{target_index}': {model_configs}")
         
         # Validate that all model configs exist
@@ -265,7 +265,7 @@ def main():
             
     else:
         logger.error(f"❌ No model configuration found for index '{target_index}'")
-        logger.info(f"📋 Available indexes: {list(index_model_mapping.keys())}")
+        logger.info(f"📋 Available indexes: {list(_mapping_manager.get_all_mappings().keys())}")
         return
     
     config = SearchConfig(

@@ -4,6 +4,7 @@ Supports DINOv2 variants, SigLIP, EVA-02, and CLIP models.
 """
 
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Union
 from pathlib import Path
@@ -81,32 +82,104 @@ AVAILABLE_MODELS = {
     )
 }
 
-# Global index to model mapping (populated dynamically from JSON file)
-# NO MORE HARDCODED MAPPINGS - Everything is dynamic now!
-index_model_mapping = {}
+class ModelMappingManager:
+    """
+    Singleton manager for model mappings to ensure consistency across all module instances.
+    This fixes the synchronization issue where different imports had stale global data.
+    """
+    _instance = None
+    _lock = threading.Lock()  # Thread safety for singleton
+    
+    def __new__(cls):
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super(ModelMappingManager, cls).__new__(cls)
+                    cls._instance._initialized = False
+        return cls._instance
+    
+    def __init__(self):
+        if not self._initialized:
+            self._mappings = {}
+            self._load_mappings()
+            self._initialized = True
+    
+    def _load_mappings(self):
+        """Load index model mappings from JSON file."""
+        import json
+        from pathlib import Path
+        
+        mapping_file = Path("config/index_model_mappings.json")
+        if mapping_file.exists():
+            try:
+                with open(mapping_file, 'r') as f:
+                    self._mappings = json.load(f)
+                logger.info(f"[ModelMappingManager] Loaded model mappings for {len(self._mappings)} indexes")
+            except Exception as e:
+                logger.error(f"[ModelMappingManager] Failed to load index model mappings: {e}")
+                self._mappings = {}
+        else:
+            logger.warning("[ModelMappingManager] config/index_model_mappings.json not found")
+            self._mappings = {}
+    
+    def _save_mappings(self):
+        """Save index model mappings to file for persistence."""
+        import json
+        from pathlib import Path
+        
+        mappings_file = Path('config/index_model_mappings.json')
+        try:
+            with open(mappings_file, 'w') as f:
+                json.dump(self._mappings, f, indent=2)
+            logger.info(f"[ModelMappingManager] Saved {len(self._mappings)} model mappings to {mappings_file}")
+        except Exception as e:
+            logger.error(f"[ModelMappingManager] Failed to save model mappings: {e}")
+    
+    def get_mapping(self, index_name: str) -> List[str]:
+        """Get model configuration for an index."""
+        return self._mappings.get(index_name, ["MISSING_CONFIG"])
+    
+    def has_mapping(self, index_name: str) -> bool:
+        """Check if an index has a mapping."""
+        return index_name in self._mappings
+    
+    def store_mapping(self, index_name: str, model_configs: List[str]):
+        """Store model configuration mapping for an index."""
+        with self._lock:
+            self._mappings[index_name] = model_configs
+            self._save_mappings()
+            logger.info(f"[ModelMappingManager] Stored model mapping: {index_name} -> {model_configs}")
+    
+    def remove_mapping(self, index_name: str):
+        """Remove model configuration mapping for an index."""
+        with self._lock:
+            if index_name in self._mappings:
+                del self._mappings[index_name]
+                self._save_mappings()
+                logger.info(f"[ModelMappingManager] Removed model mapping for: {index_name}")
+            else:
+                logger.warning(f"[ModelMappingManager] No mapping found for index '{index_name}' to remove")
+    
+    def get_all_mappings(self) -> Dict[str, List[str]]:
+        """Get all model mappings."""
+        return self._mappings.copy()
+    
+    def reload_from_file(self):
+        """Reload mappings from file (for manual refresh)."""
+        with self._lock:
+            logger.info("[ModelMappingManager] Reloading mappings from file...")
+            self._load_mappings()
+
+# Global instance - but now it's properly synchronized
+_mapping_manager = ModelMappingManager()
 
 def load_index_model_mappings():
-    """Load index model mappings from JSON file."""
-    global index_model_mapping
-    import json
-    from pathlib import Path
-    
-    mapping_file = Path("config/index_model_mappings.json")
-    if mapping_file.exists():
-        try:
-            with open(mapping_file, 'r') as f:
-                index_model_mapping = json.load(f)
-            logger.info(f"Loaded model mappings for {len(index_model_mapping)} indexes")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to load index model mappings: {e}")
-            return False
-    else:
-        logger.warning("config/index_model_mappings.json not found")
-        return False
+    """Legacy function for backwards compatibility."""
+    _mapping_manager.reload_from_file()
+    return True
 
-# Load mappings on module import
-load_index_model_mappings()
+# For backwards compatibility
+index_model_mapping = _mapping_manager.get_all_mappings()
 
 class ConfigurableFeatureExtractor:
     """
@@ -534,11 +607,9 @@ def create_feature_extractor_for_index(index_name: str, device: str = 'cpu') -> 
     Create a feature extractor based on index name.
     Maps index names to appropriate model configurations.
     """
-    global index_model_mapping
-    
-    # Get model config for this index
-    if index_name in index_model_mapping:
-        model_configs = index_model_mapping[index_name]
+    # Use singleton manager instead of global variable
+    if _mapping_manager.has_mapping(index_name):
+        model_configs = _mapping_manager.get_mapping(index_name)
         logger.info(f"Creating feature extractor for index '{index_name}' with saved models: {model_configs}")
     else:
         # NO MORE GUESSING! Require explicit model configuration
@@ -584,21 +655,13 @@ def calculate_feature_dimension(model_configs: List[str]) -> int:
 def store_index_model_mapping(index_name: str, model_configs: List[str]):
     """
     Store the model configuration mapping for an index.
-    This updates the global index_model_mapping dictionary and persists to file.
+    Uses the singleton manager to ensure consistency across all module instances.
     
     Args:
         index_name: Name of the index
         model_configs: List of model configuration keys
     """
-    global index_model_mapping
-    
-    # Update the mapping in memory
-    index_model_mapping[index_name] = model_configs
-    
-    # Persist to file
-    _save_index_mappings()
-    
-    logger.info(f"Stored model mapping: {index_name} -> {model_configs}")
+    _mapping_manager.store_mapping(index_name, model_configs)
 
 
 def remove_index_model_mapping(index_name: str):
@@ -608,53 +671,18 @@ def remove_index_model_mapping(index_name: str):
     Args:
         index_name: Name of the index to remove
     """
-    global index_model_mapping
-    
-    if index_name in index_model_mapping:
-        del index_model_mapping[index_name]
-        _save_index_mappings()
-        logger.info(f"Removed model mapping for deleted index: {index_name}")
-    else:
-        logger.warning(f"No mapping found for index '{index_name}' to remove")
+    _mapping_manager.remove_mapping(index_name)
 
 
+# Legacy functions for backwards compatibility
 def _save_index_mappings():
-    """Save index model mappings to file for persistence."""
-    import json
-    from pathlib import Path
-    
-    mappings_file = Path('config/index_model_mappings.json')
-    try:
-        with open(mappings_file, 'w') as f:
-            json.dump(index_model_mapping, f, indent=2)
-        logger.info(f"Saved {len(index_model_mapping)} model mappings to {mappings_file}")
-    except Exception as e:
-        logger.error(f"Failed to save model mappings: {e}")
+    """Legacy function - now handled by ModelMappingManager."""
+    pass  # Functionality moved to ModelMappingManager._save_mappings()
 
 
 def _load_index_mappings():
-    """Load index model mappings from file."""
-    import json
-    from pathlib import Path
-    global index_model_mapping
-    
-    mappings_file = Path('config/index_model_mappings.json')
-    if mappings_file.exists():
-        try:
-            with open(mappings_file, 'r') as f:
-                saved_mappings = json.load(f)
-            
-            # Update global mapping with saved mappings
-            index_model_mapping.update(saved_mappings)
-            logger.info(f"Loaded {len(saved_mappings)} model mappings from {mappings_file}")
-        except Exception as e:
-            logger.error(f"Failed to load model mappings: {e}")
-    else:
-        logger.info("No saved model mappings file found, using defaults")
-
-
-# Load mappings on module import
-_load_index_mappings()
+    """Legacy function - now handled by ModelMappingManager."""
+    pass  # Functionality moved to ModelMappingManager._load_mappings()
 
 
 if __name__ == "__main__":

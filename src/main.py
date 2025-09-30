@@ -18,7 +18,7 @@ import uvicorn
 
 from .similarity_search import CleanSimilaritySearchEngine, SearchConfig
 from .index_manager import IndexManager
-from .model_factory import AVAILABLE_MODELS, index_model_mapping
+from .model_factory import AVAILABLE_MODELS, _mapping_manager
 from .config import settings
 
 # Setup logging FIRST
@@ -123,18 +123,17 @@ async def startup_event():
             raise ValueError(error_msg)
             
         # Validate that the current index has proper model configuration
-        from .model_factory import load_index_model_mappings, index_model_mapping
-        load_index_model_mappings()
+        _mapping_manager.reload_from_file()  # Ensure latest mappings are loaded
         
-        if current_index not in index_model_mapping:
+        if not _mapping_manager.has_mapping(current_index):
             error_msg = f"❌ CRITICAL: Index '{current_index}' has no model configuration! Cannot determine which models to use."
             logger.error(error_msg) 
-            logger.error(f"📋 Available configured indexes: {list(index_model_mapping.keys())}")
+            logger.error(f"📋 Available configured indexes: {list(_mapping_manager.get_all_mappings().keys())}")
             logger.error("💡 Please create the index properly with explicit model configuration")
             raise ValueError(error_msg)
         
         # Get model configuration for the current index
-        model_configs = index_model_mapping[current_index]
+        model_configs = _mapping_manager.get_mapping(current_index)
         logger.info(f"✅ Using models for index '{current_index}': {model_configs}")
         
         # Create CLEAN search config (LSH-ONLY) with explicit models
@@ -354,7 +353,7 @@ async def search_similar_images(
         
         # Get current index information
         current_index = search_engine.vector_store.index_name
-        model_configs = index_model_mapping.get(current_index, ['unknown'])
+        model_configs = _mapping_manager.get_mapping(current_index)
         
         if len(model_configs) == 1:
             features_used = model_configs[0]
@@ -731,7 +730,7 @@ async def list_indexes():
         clean_indexes = []
         for index in indexes:
             index_name = index.get('name', '')
-            model_configs = index_model_mapping.get(index_name, ["MISSING_CONFIG"])
+            model_configs = _mapping_manager.get_mapping(index_name)
             
             model_details = []
             for model_key in model_configs:
