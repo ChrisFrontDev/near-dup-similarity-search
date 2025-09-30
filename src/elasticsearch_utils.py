@@ -269,16 +269,47 @@ class ElasticsearchVectorStore:
         return self.es.indices.exists(index=self.index_name)
     
     def get_index_info(self) -> Dict[str, Any]:
-        """Get information about the index."""
+        """Get information about the index with error handling."""
         if not self.index_exists():
             return {"exists": False}
         
-        stats = self.es.indices.stats(index=self.index_name)
-        mapping = self.es.indices.get_mapping(index=self.index_name)
-        
-        return {
-            "exists": True,
-            "document_count": self.get_document_count(),
-            "size_in_bytes": stats['indices'][self.index_name]['total']['store']['size_in_bytes'],
-            "mapping": mapping[self.index_name]['mappings']
-        }
+        try:
+            stats = self.es.indices.stats(index=self.index_name)
+            mapping = self.es.indices.get_mapping(index=self.index_name)
+            
+            # BUGFIX: Add error handling for potential missing keys
+            size_bytes = 0
+            if 'indices' in stats and self.index_name in stats['indices']:
+                if 'total' in stats['indices'][self.index_name]:
+                    if 'store' in stats['indices'][self.index_name]['total']:
+                        size_bytes = stats['indices'][self.index_name]['total']['store'].get('size_in_bytes', 0)
+            
+            mapping_data = {}
+            if self.index_name in mapping and 'mappings' in mapping[self.index_name]:
+                mapping_data = mapping[self.index_name]['mappings']
+            
+            return {
+                "exists": True,
+                "document_count": self.get_document_count(),
+                "size_in_bytes": size_bytes,
+                "mapping": mapping_data
+            }
+            
+        except KeyError as ke:
+            logger.error(f"KeyError in get_index_info for index {self.index_name}: {ke}")
+            return {
+                "exists": True,
+                "document_count": self.get_document_count(),
+                "size_in_bytes": 0,
+                "mapping": {},
+                "error": f"KeyError accessing index stats: {ke}"
+            }
+        except Exception as e:
+            logger.error(f"Error getting index info for {self.index_name}: {e}")
+            return {
+                "exists": True,
+                "document_count": 0,
+                "size_in_bytes": 0,
+                "mapping": {},
+                "error": f"Error: {e}"
+            }

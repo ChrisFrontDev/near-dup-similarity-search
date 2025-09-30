@@ -14,6 +14,14 @@ from model_factory import ConfigurableFeatureExtractor, create_feature_extractor
 from elasticsearch_utils import ElasticsearchVectorStore
 from config import settings
 
+# Large-scale duplicate detection
+try:
+    from lsh_duplicate_detector import LSHDuplicateDetector, LSHConfig, create_lsh_detector
+    LSH_AVAILABLE = True
+except ImportError:
+    LSH_AVAILABLE = False
+    logging.warning("LSH duplicate detector not available. For large-scale processing (>1M images), install datasketch: pip install datasketch")
+
 logger = logging.getLogger(__name__)
 
 @dataclass
@@ -96,6 +104,15 @@ class EnhancedSimilaritySearchEngine:
         # Create enhanced index
         feature_dim = self.feature_extractor.get_feature_dimension() if hasattr(self.feature_extractor, 'get_feature_dimension') else 768
         self.vector_store.create_index(feature_dimension=feature_dim)
+        
+        # Initialize LSH detector for large-scale processing
+        self.lsh_detector = None
+        if LSH_AVAILABLE:
+            try:
+                self.lsh_detector = create_lsh_detector(self.vector_store)
+                logger.info("LSH detector initialized for large-scale duplicate detection")
+            except Exception as e:
+                logger.warning(f"Failed to initialize LSH detector: {e}")
         
         logger.info("Enhanced Similarity Search Engine initialized successfully")
 
@@ -494,21 +511,91 @@ class EnhancedSimilaritySearchEngine:
     def find_duplicates(self, 
                        threshold: float = 0.95,
                        batch_size: int = 100,
-                       max_results_per_image: int = None) -> List[List[Dict[str, Any]]]:
+                       max_results_per_image: int = None,
+                       use_lsh: Optional[bool] = None) -> List[List[Dict[str, Any]]]:
         """
-        Find potential duplicate images using enhanced ensemble features.
-        OPTIMIZED VERSION: Reduced complexity and faster processing.
+        Find potential duplicate images with automatic algorithm selection.
+        
+        SMART SCALING:
+        - Small datasets (<100K images): Uses optimized O(N²) approach
+        - Large datasets (>=100K images): Uses LSH O(N log N) approach
         
         Args:
             threshold: Similarity threshold for considering images as duplicates
             batch_size: Number of images to process at once
             max_results_per_image: Maximum similar images to find per image (None = unlimited)
+            use_lsh: Force LSH usage (True) or disable it (False). None = auto-detect based on size
             
         Returns:
             List of duplicate groups
         """
         logger.info(f"Finding duplicates with enhanced features, threshold {threshold}")
         
+        # Get dataset size to determine approach with error handling
+        try:
+            index_stats = self.vector_store.get_index_info()
+            total_docs = index_stats.get('document_count', 0)
+        except KeyError as ke:
+            logger.error(f"KeyError in get_index_info: {ke}")
+            logger.error(f"Index stats response: {index_stats if 'index_stats' in locals() else 'unavailable'}")
+            # Fallback to getting document count directly
+            try:
+                total_docs = self.vector_store.get_document_count()
+                logger.info(f"Using fallback document count: {total_docs}")
+            except:
+                total_docs = 0
+                logger.warning("Could not determine document count, defaulting to 0")
+        except Exception as e:
+            logger.error(f"Error getting index info: {type(e).__name__}: {e}")
+            total_docs = 0
+        
+        # SMART ALGORITHM SELECTION
+        should_use_lsh = use_lsh
+        if use_lsh is None:
+            # Auto-detect: Use LSH for datasets >= 100K images
+            should_use_lsh = (total_docs >= 100_000)
+        
+        # LSH APPROACH: For large datasets (30M+ images)
+        if should_use_lsh and self.lsh_detector and LSH_AVAILABLE:
+            logger.info(f"🚀 Using LSH approach for large dataset ({total_docs:,} images)")
+            logger.info("⚡ This will be MUCH faster than O(N²) approach!")
+            
+            try:
+                logger.info("Starting LSH duplicate detection...")
+                result = self.lsh_detector.find_duplicates_lsh(
+                    threshold=threshold,
+                    batch_size=batch_size,
+                    max_results_per_image=max_results_per_image
+                )
+                logger.info(f"LSH duplicate detection completed successfully with {len(result)} groups")
+                return result
+            except Exception as e:
+                logger.error(f"LSH approach failed with error: {type(e).__name__}: {e}")
+                import traceback
+                logger.error(f"Full LSH error traceback:\n{traceback.format_exc()}")
+                logger.info("Falling back to optimized O(N²) approach...")
+        
+        # STANDARD OPTIMIZED APPROACH: For smaller datasets
+        elif should_use_lsh:
+            logger.warning(f"LSH requested but not available (dataset: {total_docs:,} images)")
+            logger.warning("Install datasketch for large-scale processing: pip install datasketch")
+        
+        logger.info(f"🐌 Using optimized O(N²) approach ({total_docs:,} images)")
+        if total_docs > 1_000_000:
+            logger.warning("⚠️  This may take a very long time for large datasets!")
+            logger.warning("⚠️  Consider using LSH approach: install datasketch")
+        
+        # Original optimized approach for smaller datasets
+        return self._find_duplicates_standard(threshold, batch_size, max_results_per_image)
+
+    def _find_duplicates_standard(self, 
+                                 threshold: float,
+                                 batch_size: int,
+                                 max_results_per_image: int) -> List[List[Dict[str, Any]]]:
+        """
+        Standard optimized duplicate detection (O(N²) but optimized).
+        Good for datasets < 100K images.
+        """
         # Get all documents from the enhanced index
         all_docs = self._get_all_documents(batch_size)
         duplicates = []
@@ -553,7 +640,7 @@ class EnhancedSimilaritySearchEngine:
                 for sim in similar:
                     processed.add(sim.get('id', sim.get('_id', 'unknown')))
         
-        logger.info(f"Found {len(duplicates)} potential duplicate groups using enhanced features")
+        logger.info(f"Found {len(duplicates)} potential duplicate groups using standard approach")
         return duplicates
 
     def _find_similar_fast(self, 

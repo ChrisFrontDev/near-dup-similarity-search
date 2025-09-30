@@ -514,9 +514,18 @@ async def preview_model_config_for_index(index_name: str = Query(..., descriptio
 async def find_duplicates(
     threshold: float = Query(0.95, description="Similarity threshold for duplicates"),
     batch_size: int = Query(100, description="Batch size for processing"),
-    max_results: int = Query(None, description="Maximum results per image (None = unlimited)")
+    max_results: int = Query(None, description="Maximum results per image (None = unlimited)"),
+    use_lsh: Optional[bool] = Query(None, description="Force LSH approach (True/False). None = auto-detect based on dataset size")
 ):
-    """Find potential duplicate images using enhanced ensemble features."""
+    """
+    Find potential duplicate images with smart algorithm selection.
+    
+    AUTOMATIC SCALING:
+    - Small datasets (<100K): Uses optimized O(N²) approach
+    - Large datasets (>=100K): Uses LSH O(N log N) approach for MUCH faster processing
+    
+    For 30M+ images, LSH is essential - install: pip install datasketch
+    """
     if enhanced_search_engine is None:
         raise HTTPException(status_code=503, detail="Enhanced search engine not initialized")
     
@@ -524,23 +533,35 @@ async def find_duplicates(
         duplicates = enhanced_search_engine.find_duplicates(
             threshold=threshold,
             batch_size=batch_size,
-            max_results_per_image=max_results
+            max_results_per_image=max_results,
+            use_lsh=use_lsh
         )
         
-        # Add static URLs to results
+        # Add static URLs to results with error handling
         for group in duplicates:
             for item in group:
-                image_path = Path(item['image_path'])
-                if 'uploads' in str(image_path):
-                    # Image is in uploads directory
-                    item['static_url'] = f"/uploads/{image_path.name}"
-                elif 'dataset' in str(image_path):
-                    # Image is in dataset directory - preserve the subdirectory structure
-                    rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
-                    item['static_url'] = f"/{rel_path}"
-                else:
-                    # Fallback: try to determine from the full path
-                    item['static_url'] = f"/uploads/{image_path.name}"
+                try:
+                    # BUGFIX: Validate item has required 'image_path' field
+                    if 'image_path' not in item:
+                        logger.warning(f"Item in duplicate group missing 'image_path' field: {item.get('id', 'unknown')}")
+                        item['static_url'] = f"/error/missing_path_{item.get('id', 'unknown')}"
+                        continue
+                    
+                    image_path = Path(item['image_path'])
+                    if 'uploads' in str(image_path):
+                        # Image is in uploads directory
+                        item['static_url'] = f"/uploads/{image_path.name}"
+                    elif 'dataset' in str(image_path):
+                        # Image is in dataset directory - preserve the subdirectory structure
+                        rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
+                        item['static_url'] = f"/{rel_path}"
+                    else:
+                        # Fallback: try to determine from the full path
+                        item['static_url'] = f"/uploads/{image_path.name}"
+                        
+                except Exception as url_error:
+                    logger.error(f"Error processing static URL for item {item.get('id', 'unknown')}: {url_error}")
+                    item['static_url'] = f"/error/path_error_{item.get('id', 'unknown')}"
         
         # Get actual model information from the feature extractor
         models_used = []
