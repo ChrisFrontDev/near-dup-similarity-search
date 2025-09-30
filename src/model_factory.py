@@ -132,10 +132,13 @@ class ConfigurableFeatureExtractor:
         logger.info(f"Initializing configurable feature extractor on {self.device}")
         logger.info(f"Models to load: {model_configs}")
         
-        # Load each specified model
+        # Load each specified model - NO SILENT SKIPS!
+        failed_models = []
+        unknown_models = []
+        
         for model_key in model_configs:
             if model_key not in AVAILABLE_MODELS:
-                logger.warning(f"Unknown model config: {model_key}")
+                unknown_models.append(model_key)
                 continue
                 
             config = AVAILABLE_MODELS[model_key]
@@ -153,10 +156,29 @@ class ConfigurableFeatureExtractor:
                 elif config.model_type == 'eva02':
                     self._load_eva02_model(model_key, config)
                 else:
-                    logger.error(f"Unsupported model type: {config.model_type}")
+                    error_msg = f"Unsupported model type: {config.model_type}"
+                    logger.error(error_msg)
+                    failed_models.append(model_key)
                     
             except Exception as e:
                 logger.error(f"Failed to load {model_key}: {e}")
+                failed_models.append(model_key)
+        
+        # STRICT VALIDATION - NO SILENT FAILURES!
+        if unknown_models:
+            error_msg = f"❌ CRITICAL: Unknown model configurations: {unknown_models}. Available models: {list(AVAILABLE_MODELS.keys())}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+            
+        if failed_models:
+            error_msg = f"❌ CRITICAL: Failed to load models: {failed_models}. All models must load successfully."
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
+            
+        if not self.model_configs:
+            error_msg = f"❌ CRITICAL: No models were successfully loaded from {model_configs}"
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
         
         # Calculate total feature dimension
         self.total_feature_dim = sum(config.feature_dim for config in self.model_configs.values())
@@ -282,20 +304,40 @@ class ConfigurableFeatureExtractor:
         else:
             raise TypeError("Image must be a file path or PIL Image object")
         
-        # Extract features from each model
+        # Extract features from each model - NO SILENT FAILURES!
         feature_dict = {}
+        failed_models = []
+        
         for model_key in self.model_configs.keys():
             try:
                 features = self._extract_features_from_model(model_key, img)
                 feature_dict[model_key] = features
             except Exception as e:
                 logger.error(f"Failed to extract features from {model_key}: {e}")
+                failed_models.append(model_key)
+        
+        # STRICT VALIDATION - ALL MODELS MUST SUCCEED!
+        if failed_models:
+            error_msg = f"❌ CRITICAL: Feature extraction failed for models: {failed_models}. All configured models must work."
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
+        
+        if len(feature_dict) == 0:
+            error_msg = f"❌ CRITICAL: No features extracted from any of the {len(self.model_configs)} configured models"
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
+            
+        # Validate we got features from ALL configured models
+        expected_models = set(self.model_configs.keys())
+        actual_models = set(feature_dict.keys())
+        if expected_models != actual_models:
+            missing = expected_models - actual_models
+            error_msg = f"❌ CRITICAL: Missing features from models: {missing}"
+            logger.error(error_msg)
+            raise RuntimeError(error_msg)
         
         # Fuse features
-        if len(feature_dict) == 0:
-            # No successful feature extractions
-            raise RuntimeError("All feature extraction attempts failed - no features could be extracted")
-        elif len(feature_dict) == 1:
+        if len(feature_dict) == 1:
             # Single model - no fusion needed
             fused_features = list(feature_dict.values())[0]
         else:

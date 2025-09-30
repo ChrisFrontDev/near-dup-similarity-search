@@ -88,8 +88,19 @@ class CleanSimilaritySearchEngine:
         }
         self.vector_store = ElasticsearchVectorStore(**es_config)
         
-        # Create enhanced index
-        feature_dim = getattr(self.feature_extractor, 'get_feature_dimension', lambda: 768)()
+        # Create enhanced index - NO SILENT FALLBACKS!
+        if not hasattr(self.feature_extractor, 'get_feature_dimension'):
+            error_msg = "❌ CRITICAL: Feature extractor missing get_feature_dimension method!"
+            logger.error(error_msg)
+            raise AttributeError(error_msg)
+            
+        feature_dim = self.feature_extractor.get_feature_dimension()
+        if not feature_dim or feature_dim <= 0:
+            error_msg = f"❌ CRITICAL: Invalid feature dimension: {feature_dim}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+            
+        logger.info(f"✅ Using feature dimension: {feature_dim}")
         self.vector_store.create_index(feature_dimension=feature_dim)
         
         # Initialize LSH components (REQUIRED - NO FALLBACK)

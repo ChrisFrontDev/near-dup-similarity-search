@@ -16,15 +16,13 @@ class Settings(BaseSettings):
     elasticsearch_port: int = 9200
     elasticsearch_username: Optional[str] = None
     elasticsearch_password: Optional[str] = None
-    elasticsearch_index: str = "auto_detect"  # Will be auto-detected from available indexes
+    elasticsearch_index: str = "MUST_BE_CONFIGURED"  # NO AUTO-DETECTION - MUST BE EXPLICIT!
     
-    # Model configuration settings
-    # Legacy DINOv2 model setting (for backward compatibility)
-    dinov2_model: str = "facebook/dinov2-base"  # Legacy setting
+    # Model configuration settings - NO FALLBACKS!
+    # Legacy settings REMOVED - no more silent fallbacks to hardcoded models
     device: str = "cpu"  # Will be auto-detected to use GPU if available
     
-    # New model factory settings (recommended) - NO MORE HARDCODED DEFAULTS
-    default_model_detection: str = "smart"  # "smart" = detect from index name patterns
+    # Model factory settings - STRICT CONFIGURATION REQUIRED
     enable_model_factory: bool = True  # Use new configurable model factory by default
     
     # Image processing settings

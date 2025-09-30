@@ -16,6 +16,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
+from similarity_search import CleanSimilaritySearchEngine, SearchConfig
+from index_manager import IndexManager
+from model_factory import AVAILABLE_MODELS, index_model_mapping
+from config import settings
+
+# Setup logging FIRST
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
 # For image metadata extraction
 try:
     from PIL import Image
@@ -23,18 +35,6 @@ try:
 except ImportError:
     PILLOW_AVAILABLE = False
     logger.warning("Pillow not available. Image metadata extraction disabled.")
-
-from similarity_search import CleanSimilaritySearchEngine, SearchConfig
-from index_manager import IndexManager
-from model_factory import AVAILABLE_MODELS, index_model_mapping
-from config import settings
-
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 # Initialize FastAPI
 app = FastAPI(
@@ -113,20 +113,34 @@ async def startup_event():
         index_manager = IndexManager()
         logger.info("✅ Index manager initialized")
         
-        # Get current index
+        # Get current index - NO FALLBACKS!
         current_index = index_manager.current_index
         if not current_index:
-            available_indexes = index_manager.list_available_indexes()
-            if available_indexes:
-                current_index = available_indexes[0].get('name', 'default_index')
-                logger.warning(f"No current index set, using first available: {current_index}")
-            else:
-                current_index = "clean_lsh_index"
-                logger.warning("No indexes exist, using default: {current_index}")
+            error_msg = "❌ CRITICAL: No current index configured! API cannot start without proper index configuration."
+            logger.error(error_msg)
+            logger.error("💡 Please set a current index using the frontend or configure index_config.json")
+            logger.error("💡 Available indexes can be checked via the /indexes endpoint")
+            raise ValueError(error_msg)
+            
+        # Validate that the current index has proper model configuration
+        from model_factory import load_index_model_mappings, index_model_mapping
+        load_index_model_mappings()
         
-        # Create CLEAN search config (LSH-ONLY)
+        if current_index not in index_model_mapping:
+            error_msg = f"❌ CRITICAL: Index '{current_index}' has no model configuration! Cannot determine which models to use."
+            logger.error(error_msg) 
+            logger.error(f"📋 Available configured indexes: {list(index_model_mapping.keys())}")
+            logger.error("💡 Please create the index properly with explicit model configuration")
+            raise ValueError(error_msg)
+        
+        # Get model configuration for the current index
+        model_configs = index_model_mapping[current_index]
+        logger.info(f"✅ Using models for index '{current_index}': {model_configs}")
+        
+        # Create CLEAN search config (LSH-ONLY) with explicit models
         config = SearchConfig(
             use_configurable_models=True,
+            model_configs=model_configs,  # EXPLICIT MODELS - NO GUESSING!
             similarity_metric='weighted',
             enable_category_boost=True,
             enable_reranking=True,
@@ -567,7 +581,7 @@ async def list_indexes():
 if __name__ == "__main__":
     logger.info("🚀 Starting CLEAN Near-Duplicate Search Server (LSH-ONLY)")
     uvicorn.run(
-        "main_clean:app",
+        "main:app",
         host=settings.api_host,
         port=settings.api_port,
         reload=False,
