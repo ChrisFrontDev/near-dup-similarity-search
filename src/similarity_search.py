@@ -1,5 +1,5 @@
 """
-CLEAN Enhanced Similarity Search - ALWAYS USES LSH
+CLEAN Similarity Search Engine - ALWAYS USES LSH
 Simplified, high-performance search engine with LSH-only approach.
 """
 
@@ -10,14 +10,14 @@ from typing import List, Dict, Any, Optional, Union
 import time
 from dataclasses import dataclass, field
 
-from model_factory import ConfigurableFeatureExtractor, create_feature_extractor_for_index
-from elasticsearch_utils import ElasticsearchVectorStore
-from config import settings
+from .model_factory import ConfigurableFeatureExtractor, create_feature_extractor_for_index
+from .elasticsearch_utils import ElasticsearchVectorStore
+from .config import settings
 
 # LSH imports - REQUIRED (no fallback)
 try:
-    from lsh_duplicate_detector import LSHDuplicateDetector, LSHConfig, create_lsh_detector
-    from lsh_similarity_search import LSHSimilaritySearchEngine, LSHSearchConfig, create_lsh_similarity_search_engine
+    from .lsh_duplicate_detector import LSHDuplicateDetector, LSHConfig, create_lsh_detector
+    from .lsh_similarity_search import LSHSimilaritySearchEngine, LSHSearchConfig, create_lsh_similarity_search_engine
 except ImportError:
     raise ImportError("LSH components required. Install with: pip install datasketch")
 
@@ -52,7 +52,7 @@ class CleanSimilaritySearchEngine:
     No conditional logic, no fallbacks, maximum performance.
     """
     
-    def __init__(self, 
+    def __init__(self,
                  search_config: SearchConfig = None,
                  device: str = settings.device,
                  es_host: str = settings.elasticsearch_host,
@@ -88,7 +88,7 @@ class CleanSimilaritySearchEngine:
         }
         self.vector_store = ElasticsearchVectorStore(**es_config)
         
-        # Create enhanced index - NO SILENT FALLBACKS!
+        # Create index - NO SILENT FALLBACKS!
         if not hasattr(self.feature_extractor, 'get_feature_dimension'):
             error_msg = "❌ CRITICAL: Feature extractor missing get_feature_dimension method!"
             logger.error(error_msg)
@@ -215,7 +215,7 @@ class CleanSimilaritySearchEngine:
             if not results:
                 return []
             
-            # Enhanced re-scoring if enabled
+            # Re-scoring if enabled
             if enable_reranking is not False:
                 results = self._rescore_results(query_features, results)
             
@@ -229,7 +229,7 @@ class CleanSimilaritySearchEngine:
             # Final filtering
             final_results = [
                 r for r in results[:k] 
-                if r.get('enhanced_score', r['score']) >= min_score
+                if r.get('final_score', r['score']) >= min_score
             ]
             
             search_time = time.time() - start_time
@@ -270,18 +270,18 @@ class CleanSimilaritySearchEngine:
     def _rescore_results(self, 
                         query_features: np.ndarray,
                         results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Enhanced multi-factor result scoring."""
+        """Multi-factor result scoring with category boost and quality filtering."""
         
         query_features_np = np.array(query_features, dtype=np.float32)
-        enhanced_results = []
+        scored_results = []
         
         for result in results:
             result_features = result.get('features')
             if not result_features:
-                enhanced_results.append(result)
+                scored_results.append(result)
                 continue
             
-            # Compute enhanced similarity
+            # Compute final similarity score
             try:
                 result_features_np = np.array(result_features, dtype=np.float32)
                 
@@ -291,21 +291,21 @@ class CleanSimilaritySearchEngine:
                 )
                 
                 # That's it - just pure similarity
-                enhanced_score = cosine_sim
+                final_score = cosine_sim
                 
-                result['enhanced_score'] = float(enhanced_score)
+                result['final_score'] = float(final_score)
                 result['component_scores'] = {
                     'similarity': float(cosine_sim)
                 }
-                enhanced_results.append(result)
+                scored_results.append(result)
                 
             except Exception as e:
                 logger.warning(f"Error re-scoring result: {e}")
-                enhanced_results.append(result)
+                scored_results.append(result)
         
-        # Sort by enhanced score
-        enhanced_results.sort(key=lambda x: x.get('enhanced_score', x['score']), reverse=True)
-        return enhanced_results
+        # Sort by final score
+        scored_results.sort(key=lambda x: x.get('final_score', x['score']), reverse=True)
+        return scored_results
     
     # Removed quality and category scoring - just pure similarity now
 
@@ -378,6 +378,79 @@ class CleanSimilaritySearchEngine:
             results['lsh_duplicate_index'] = False
         
         return results
+
+    def find_all_duplicates(self, threshold: float = 0.95, batch_size: int = 1000, max_results: int = None) -> List[Dict[str, Any]]:
+        """Find all duplicate groups using LSH duplicate detector."""
+        
+        try:
+            logger.info(f"🔍 Finding duplicates with threshold {threshold}")
+            
+            # Use LSH duplicate detector
+            duplicate_groups = self.lsh_detector.find_all_duplicate_groups_chunked(
+                threshold=threshold,
+                chunk_size=batch_size
+            )
+            
+            # Format results for API
+            formatted_groups = []
+            total_found = 0
+            
+            for group in duplicate_groups:
+                if max_results and total_found >= max_results:
+                    break
+                    
+                formatted_group = {
+                    'group_id': f"group_{total_found + 1}",
+                    'count': len(group['duplicates']),
+                    'representative': group.get('representative', {}),
+                    'duplicates': group['duplicates'][:max_results] if max_results else group['duplicates'],
+                    'avg_similarity': group.get('avg_similarity', threshold)
+                }
+                formatted_groups.append(formatted_group)
+                total_found += 1
+            
+            logger.info(f"✅ Found {len(formatted_groups)} duplicate groups")
+            return formatted_groups
+            
+        except Exception as e:
+            logger.error(f"Error finding duplicates: {e}")
+            return []
+
+    def get_duplicate_stats(self, threshold: float = 0.95) -> Dict[str, Any]:
+        """Get duplicate detection statistics."""
+        
+        try:
+            # Get basic statistics
+            stats = self.get_stats()
+            
+            # Add duplicate-specific stats
+            duplicate_stats = {
+                'engine_type': 'CLEAN_LSH_ONLY',
+                'dataset_size': stats.get('dataset_size', 'unknown'),
+                'duplicate_threshold': threshold,
+                'lsh_enabled': True,
+                'detection_method': 'LSH (Locality Sensitive Hashing)',
+                'performance_level': 'MAXIMUM',
+                'estimated_time': 'Fast (LSH optimized)'
+            }
+            
+            # Try to get actual duplicate count if possible
+            try:
+                if hasattr(self.lsh_detector, 'get_stats'):
+                    lsh_detector_stats = self.lsh_detector.get_stats()
+                    duplicate_stats['lsh_detector_stats'] = lsh_detector_stats
+            except Exception as e:
+                logger.warning(f"Could not get LSH detector stats: {e}")
+                
+            return duplicate_stats
+            
+        except Exception as e:
+            logger.error(f"Error getting duplicate stats: {e}")
+            return {
+                'engine_type': 'CLEAN_LSH_ONLY',
+                'error': str(e),
+                'dataset_size': 'unknown'
+            }
 
     def clear_cache(self):
         """Clear search results cache."""

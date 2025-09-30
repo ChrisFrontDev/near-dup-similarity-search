@@ -18,7 +18,7 @@ except ImportError:
     LSH_AVAILABLE = False
     logging.warning("datasketch not available. Install with: pip install datasketch")
 
-from elasticsearch_utils import ElasticsearchVectorStore
+from .elasticsearch_utils import ElasticsearchVectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -308,7 +308,7 @@ class LSHDuplicateDetector:
             verified_duplicates.append({
                 'id': candidate_id,
                 'score': float(similarity),
-                'enhanced_score': float(similarity),
+                'final_score': float(similarity),
                 'image_path': metadata_doc.get('image_path', f'cached_document_{candidate_id}'),
                 'metadata': metadata_doc.get('metadata', {}),
                 'features': candidate_features,
@@ -353,7 +353,7 @@ class LSHDuplicateDetector:
                         verified_duplicates.append({
                             'id': candidate_id,
                             'score': float(similarity),
-                            'enhanced_score': float(similarity),
+                            'final_score': float(similarity),
                             'image_path': source['image_path'],
                             'metadata': source.get('metadata', {}),
                             'features': candidate_features,
@@ -384,7 +384,7 @@ class LSHDuplicateDetector:
                             verified_duplicates.append({
                                 'id': candidate_id,
                                 'score': float(similarity),
-                                'enhanced_score': float(similarity),
+                                'final_score': float(similarity),
                                 'image_path': doc['_source']['image_path'],
                                 'metadata': doc['_source'].get('metadata', {}),
                                 'features': candidate_features
@@ -594,7 +594,7 @@ class LSHDuplicateDetector:
                     'image_path': source['image_path'],
                     'features': source['features'],
                     'metadata': source.get('metadata', {}),
-                    'enhanced': True
+                    'lsh_optimized': True
                 })
             
             # Get next batch

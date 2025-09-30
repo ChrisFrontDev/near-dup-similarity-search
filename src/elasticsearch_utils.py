@@ -7,7 +7,7 @@ from elasticsearch import Elasticsearch
 from elasticsearch.helpers import bulk
 import numpy as np
 
-from config import settings
+from .config import settings
 
 logger = logging.getLogger(__name__)
 

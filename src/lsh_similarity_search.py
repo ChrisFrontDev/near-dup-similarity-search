@@ -24,8 +24,8 @@ except ImportError:
     LSH_AVAILABLE = False
     logging.warning("datasketch not available. Install with: pip install datasketch")
 
-from elasticsearch_utils import ElasticsearchVectorStore
-from lsh_duplicate_detector import LSHDuplicateDetector, LSHConfig
+from .elasticsearch_utils import ElasticsearchVectorStore
+from .lsh_duplicate_detector import LSHDuplicateDetector, LSHConfig
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +294,7 @@ class LSHSimilaritySearchEngine:
             )
         
         # Step 4: Sort by score and return top k
-        results.sort(key=lambda x: x.get('enhanced_score', x['score']), reverse=True)
+        results.sort(key=lambda x: x.get('final_score', x['score']), reverse=True)
         return results[:k]
 
     def _batch_verify_candidates_es(self, 
@@ -351,7 +351,7 @@ class LSHSimilaritySearchEngine:
                     verified_results.append({
                         'id': doc_id,
                         'score': float(similarity),
-                        'enhanced_score': float(similarity),  # Could add additional scoring here
+                        'final_score': float(similarity),  # Clean similarity scoring
                         'image_path': doc.get('image_path', 'unknown'),
                         'image_name': doc.get('image_name', 'unknown'),
                         'metadata': doc.get('metadata', {}),
@@ -407,7 +407,7 @@ class LSHSimilaritySearchEngine:
                     verified_results.append({
                         'id': candidate_id,
                         'score': float(similarity),
-                        'enhanced_score': float(similarity),
+                        'final_score': float(similarity),
                         'image_path': doc_data.get('image_path', 'unknown'),
                         'image_name': doc_data.get('image_name', 'unknown'),
                         'metadata': doc_data.get('metadata', {}),

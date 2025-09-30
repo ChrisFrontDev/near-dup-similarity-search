@@ -16,10 +16,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from similarity_search import CleanSimilaritySearchEngine, SearchConfig
-from index_manager import IndexManager
-from model_factory import AVAILABLE_MODELS, index_model_mapping
-from config import settings
+from .similarity_search import CleanSimilaritySearchEngine, SearchConfig
+from .index_manager import IndexManager
+from .model_factory import AVAILABLE_MODELS, index_model_mapping
+from .config import settings
 
 # Setup logging FIRST
 logging.basicConfig(
@@ -123,7 +123,7 @@ async def startup_event():
             raise ValueError(error_msg)
             
         # Validate that the current index has proper model configuration
-        from model_factory import load_index_model_mappings, index_model_mapping
+        from .model_factory import load_index_model_mappings, index_model_mapping
         load_index_model_mappings()
         
         if current_index not in index_model_mapping:
@@ -325,7 +325,7 @@ async def search_similar_images(
         file.file.close()
 
     try:
-        # Extract query image metadata for enhanced scoring
+        # Extract query image metadata for scoring
         query_metadata = extract_image_metadata(temp_path)
         logger.info(f"Query image metadata: {query_metadata}")
         
@@ -411,10 +411,10 @@ async def find_duplicates(
     
     try:
         # ALWAYS use LSH for duplicates
-        duplicates = search_engine.find_duplicates(
+        duplicates = search_engine.find_all_duplicates(
             threshold=threshold,
             batch_size=batch_size,
-            max_results_per_image=max_results
+            max_results=max_results
         )
         
         # Add static URLs to results
@@ -448,7 +448,7 @@ async def find_duplicates(
             elif hasattr(search_engine.feature_extractor, 'model_configs'):
                 models_used = list(search_engine.feature_extractor.model_configs.keys())
             else:
-                models_used = ["Enhanced Models"]
+                models_used = ["CLEAN Models"]
         except Exception:
             models_used = ["Unknown"]
         
@@ -584,13 +584,17 @@ async def get_performance_guide():
 
 
 @app.get("/models")
-async def list_available_models():
-    """List all available model configurations."""
+async def get_models_api():
+    """HTTP endpoint for listing available models."""
     try:
+        # Use the existing function from model_factory instead of duplicating logic
+        from .model_factory import list_available_models
+        models = list_available_models()
+        
         return {
-            "models": AVAILABLE_MODELS,
-            "total_models": len(AVAILABLE_MODELS),
-            "model_types": list(set(config.model_type for config in AVAILABLE_MODELS.values())),
+            "models": models,
+            "total_models": len(models),
+            "model_types": list(set(config.model_type for config in models.values())),
             "engine_type": "CLEAN_LSH_ONLY"
         }
     except Exception as e:
@@ -614,13 +618,13 @@ async def create_index(
         model_list = json.loads(model_configs)
         
         # Validate models exist
-        from model_factory import AVAILABLE_MODELS
+        from .model_factory import AVAILABLE_MODELS
         invalid_models = [m for m in model_list if m not in AVAILABLE_MODELS]
         if invalid_models:
             raise HTTPException(status_code=400, detail=f"Invalid models: {invalid_models}")
         
         # Calculate feature dimension from models
-        from model_factory import calculate_feature_dimension, store_index_model_mapping
+        from .model_factory import calculate_feature_dimension, store_index_model_mapping
         feature_dimension = calculate_feature_dimension(model_list)
         
         # Create index using index manager
@@ -695,6 +699,48 @@ async def list_indexes():
     except Exception as e:
         logger.error(f"Error listing indexes: {e}")
         raise HTTPException(status_code=500, detail=f"Error listing indexes: {str(e)}")
+
+
+# Minimal HTTP wrappers for IndexManager methods (to avoid duplication)
+@app.post("/indexes/switch")
+async def switch_index(index_name: str = Form(...)):
+    """Minimal wrapper for IndexManager.switch_to_index()"""
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    success = index_manager.switch_to_index(index_name)
+    if success:
+        # TODO: May need to reinitialize search_engine with new index
+        return {"status": "success", "current_index": index_name}
+    else:
+        raise HTTPException(status_code=500, detail="Failed to switch index")
+
+@app.get("/indexes/info") 
+async def get_index_info():
+    """Minimal wrapper for IndexManager.get_index_info()"""
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    info = index_manager.get_index_info()  # Uses current index
+    if "error" in info:
+        raise HTTPException(status_code=500, detail=info["error"])
+    
+    return {"exists": True, **info}
+
+@app.delete("/indexes/{index_name}")
+async def delete_index(index_name: str, confirm: bool = Query(False)):
+    """Minimal wrapper for IndexManager.delete_index()"""  
+    if index_manager is None:
+        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Add ?confirm=true to delete")
+    
+    success = index_manager.delete_index(index_name, confirm=True)
+    if success:
+        return {"status": "success", "message": f"Deleted index: {index_name}"}
+    else:
+        raise HTTPException(status_code=500, detail="Failed to delete index")
 
 
 if __name__ == "__main__":

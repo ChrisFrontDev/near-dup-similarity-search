@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Enhanced Dataset Processing Script
-Processes large datasets with ensemble features (DINOv2 + CLIP) using bulk operations
+CLEAN Dataset Processing Script
+Processes large datasets with configurable models using optimized bulk operations.
 """
 
 import logging
@@ -14,8 +14,8 @@ from tqdm import tqdm
 import gc
 import torch
 
-from similarity_search import EnhancedSimilaritySearchEngine, SearchConfig
-from config import settings
+from .similarity_search import CleanSimilaritySearchEngine, SearchConfig
+from .config import settings
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -32,7 +32,7 @@ def collect_image_paths(dataset_path: Path) -> List[Path]:
     
     return sorted(image_paths)
 
-def batch_check_existing_images(enhanced_engine, image_paths: List[Path]) -> set:
+def batch_check_existing_images(clean_engine, image_paths: List[Path]) -> set:
     """Check which images already exist in the index using a single batch query."""
     if not image_paths:
         return set()
@@ -40,8 +40,8 @@ def batch_check_existing_images(enhanced_engine, image_paths: List[Path]) -> set
     try:
         # Create batch query for all paths at once
         path_strings = [str(path) for path in image_paths]
-        response = enhanced_engine.vector_store.es.search(
-            index=enhanced_engine.vector_store.index_name,
+        response = clean_engine.vector_store.es.search(
+            index=clean_engine.vector_store.index_name,
             body={
                 "query": {
                     "terms": {"image_path": path_strings}
@@ -63,7 +63,7 @@ def batch_check_existing_images(enhanced_engine, image_paths: List[Path]) -> set
         return set()  # If check fails, process all images
 
 
-def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
+def process_images_in_batches(clean_engine: CleanSimilaritySearchEngine,
                             image_paths: List[Path],
                             batch_size: int = 50,
                             check_duplicates: bool = True,
@@ -93,7 +93,7 @@ def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
         # Batch duplicate check - MUCH faster than individual checks
         existing_paths = set()
         if check_duplicates:
-            existing_paths = batch_check_existing_images(enhanced_engine, batch_paths)
+            existing_paths = batch_check_existing_images(clean_engine, batch_paths)
         
         # Filter out existing images
         new_images = [path for path in batch_paths if str(path) not in existing_paths]
@@ -117,7 +117,7 @@ def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
                 # For memory efficiency, use smaller batches
                 effective_batch_size = min(8, feature_batch_size)
             
-            batch_features = enhanced_engine.feature_extractor.extract_features_batch(
+            batch_features = clean_engine.feature_extractor.extract_features_batch(
                 new_images, max_batch_size=min(effective_batch_size, len(new_images))
             )
             
@@ -145,8 +145,8 @@ def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
             # Fallback to individual processing if batch fails
             for image_path in new_images:
                 try:
-                    # Extract enhanced features
-                    features = enhanced_engine.feature_extractor.extract_features(image_path)
+                    # Extract features
+                    features = clean_engine.feature_extractor.extract_features(image_path)
                     
                     # Prepare metadata
                     metadata = {
@@ -167,7 +167,7 @@ def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
         # Bulk index the batch
         if batch_data:
             try:
-                enhanced_engine.vector_store.add_batch_features(batch_data)
+                clean_engine.vector_store.add_batch_features(batch_data)
                 processed += batch_processed
                 logger.info(f"Batch {i//batch_size + 1}: Processed {batch_processed}, "
                           f"Skipped {batch_skipped}, Errors {batch_errors}")
@@ -197,7 +197,7 @@ def process_images_in_batches(enhanced_engine: EnhancedSimilaritySearchEngine,
     }
 
 def main():
-    parser = argparse.ArgumentParser(description="Process dataset with enhanced features")
+    parser = argparse.ArgumentParser(description="Process dataset with CLEAN optimized processing")
     parser.add_argument("--dataset-path", type=str, default="dataset",
                        help="Path to dataset directory")
     parser.add_argument("--target-index", type=str, default=None,
@@ -220,11 +220,11 @@ def main():
         logger.error(f"Dataset directory not found: {dataset_path}")
         return
     
-    # Initialize enhanced search engine with correct model configuration
-    logger.info("Initializing enhanced search engine...")
+    # Initialize CLEAN search engine with correct model configuration
+    logger.info("Initializing CLEAN search engine...")
     
     # Load current index configuration
-    from model_factory import load_index_model_mappings, index_model_mapping
+    from .model_factory import load_index_model_mappings, index_model_mapping
     load_index_model_mappings()  # Refresh mappings
     
     # Determine the index to use - NO FALLBACKS!
@@ -276,7 +276,7 @@ def main():
         enable_category_boost=True
     )
     
-    enhanced_engine = EnhancedSimilaritySearchEngine(
+    clean_engine = CleanSimilaritySearchEngine(
         search_config=config,
         device=settings.device,
         es_index=target_index
@@ -306,7 +306,7 @@ def main():
     start_time = time.time()
     
     results = process_images_in_batches(
-        enhanced_engine,
+        clean_engine,
         image_paths,
         batch_size=args.batch_size,
         check_duplicates=not args.no_duplicates_check,
@@ -319,7 +319,7 @@ def main():
     
     # Final report
     logger.info("\n" + "="*50)
-    logger.info("ENHANCED DATASET PROCESSING COMPLETE!")
+    logger.info("CLEAN DATASET PROCESSING COMPLETE!")
     logger.info("="*50)
     logger.info(f"📊 Total images: {results['total']}")
     logger.info(f"✅ Processed: {results['processed']}")
@@ -331,9 +331,9 @@ def main():
     
     # Get final index stats
     try:
-        stats = enhanced_engine.get_enhanced_stats()
+        stats = clean_engine.get_stats()
         logger.info(f"📈 Final index size: {stats.get('document_count', 0)} documents")
-        logger.info(f"🧠 Feature dimension: {stats.get('enhanced_features', {}).get('model_info', {}).get('total_dimension', 'unknown')}D")
+        logger.info(f"🧠 Feature dimension: {stats.get('features', {}).get('model_info', {}).get('total_dimension', 'unknown')}D")
     except Exception as e:
         logger.error(f"Error getting final stats: {e}")
 

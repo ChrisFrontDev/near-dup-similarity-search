@@ -126,11 +126,11 @@ async function handleFileUpload(files) {
                 const result = await response.json();
                 
                 if (response.ok) {
-                    if (result.document_id) {
-                        successCount++;
-                    } else {
-                        duplicateCount++;
-                    }
+                if (result.image_id) {
+                    successCount++;
+                } else {
+                    duplicateCount++;
+                }
                 } else {
                     throw new Error(result.detail || 'Upload failed');
                 }
@@ -210,40 +210,24 @@ function initializeAdvancedSearchOptions() {
         });
     }
     
-    // Initialize LSH search controls
-    initializeLSHControls();
+    // LSH is always enabled in CLEAN backend - no controls needed
 }
 
 function initializeLSHControls() {
-    const lshRadios = document.querySelectorAll('input[name="lshSearch"]');
-    const lshDescription = document.getElementById('lshDescription');
+    // LSH is always enabled in CLEAN backend - no controls needed
+    // Just show the status that LSH is always active
     const lshStatus = document.getElementById('lshStatus');
     const lshStatusText = document.getElementById('lshStatusText');
     
-    // Update description based on selection
-    function updateLSHDescription() {
-        const selectedValue = document.querySelector('input[name="lshSearch"]:checked').value;
-        
-        switch(selectedValue) {
-            case 'auto':
-                lshDescription.textContent = 'Auto-detects optimal method based on dataset size';
-                break;
-            case 'force':
-                lshDescription.textContent = 'Forces LSH search for maximum speed on large datasets (30M+ images)';
-                break;
-            case 'disable':
-                lshDescription.textContent = 'Uses standard Elasticsearch search only (good for smaller datasets)';
-                break;
-        }
+    if (lshStatus && lshStatusText) {
+        lshStatus.classList.remove('hidden');
+        lshStatusText.innerHTML = `
+            <span class="text-green-600">
+                <i class="fas fa-check-circle mr-1"></i>
+                LSH always enabled - Maximum performance guaranteed
+            </span>
+        `;
     }
-    
-    // Add event listeners to radio buttons
-    lshRadios.forEach(radio => {
-        radio.addEventListener('change', updateLSHDescription);
-    });
-    
-    // Check LSH availability and dataset size
-    checkLSHAvailability();
 }
 
 async function checkLSHAvailability() {
@@ -251,45 +235,32 @@ async function checkLSHAvailability() {
     const lshStatusText = document.getElementById('lshStatusText');
     
     try {
-        // Check search stats for LSH availability and dataset size
-        const response = await fetch('/search/stats');
+        // Check system stats for dataset size in CLEAN backend
+        const response = await fetch('/stats');
         if (response.ok) {
-            const data = await response.json();
-            const stats = data.stats;
+            const stats = await response.json();
+            const datasetSize = stats.index_info?.document_count || 0;
             
-            const lshAvailable = stats.enhanced_search_engine?.lsh_search_engine_available || false;
-            const datasetSize = stats.dataset_size || 0;
-            const recommendedMethod = stats.recommended_search_method || 'Elasticsearch';
-            
-            lshStatus.classList.remove('hidden');
-            
-            if (lshAvailable) {
-                if (datasetSize >= 100000) {
-                    lshStatusText.innerHTML = `
-                        <span class="text-green-600">
-                            LSH available • ${datasetSize.toLocaleString()} images • 
-                            Recommended: ${recommendedMethod}
-                        </span>
-                    `;
-                } else {
-                    lshStatusText.innerHTML = `
-                        <span class="text-blue-600">
-                            LSH available • ${datasetSize.toLocaleString()} images • 
-                            Standard search optimal
-                        </span>
-                    `;
-                }
-            } else {
+            if (lshStatus && lshStatusText) {
+                lshStatus.classList.remove('hidden');
                 lshStatusText.innerHTML = `
-                    <span class="text-amber-600">
-                        LSH not available • Install datasketch for 30M+ scale
+                    <span class="text-green-600">
+                        <i class="fas fa-check-circle mr-1"></i>
+                        LSH always enabled • ${datasetSize.toLocaleString()} images • Maximum performance
                     </span>
                 `;
             }
         }
     } catch (error) {
-        console.warn('Could not check LSH availability:', error);
-        lshStatusText.textContent = 'LSH status unknown';
+        console.warn('Could not get system stats:', error);
+        if (lshStatusText) {
+            lshStatusText.innerHTML = `
+                <span class="text-green-600">
+                    <i class="fas fa-check-circle mr-1"></i>
+                    LSH always enabled - Maximum performance
+                </span>
+            `;
+        }
     }
 }
 
@@ -537,7 +508,7 @@ function createResultItem(result) {
     item.className = 'bg-white rounded-xl overflow-hidden shadow-lg hover:shadow-xl hover:scale-105 transition-all duration-200';
     
     const imageUrl = result.static_url || `/uploads/${result.image_name}`;
-    const score = ((result.enhanced_score || result.score) * 100).toFixed(1);
+    const score = ((result.final_score || result.score) * 100).toFixed(1);
     const category = result.metadata?.category || 'unknown';
     
     // Pure similarity - no extra details needed
@@ -581,7 +552,7 @@ function showResultDetails(result) {
     modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
     
     const imageUrl = result.static_url || `/uploads/${result.image_name}`;
-    const score = ((result.enhanced_score || result.score) * 100).toFixed(1);
+    const score = ((result.final_score || result.score) * 100).toFixed(1);
     
     // Simple similarity info
     const detailedScoring = `
@@ -740,7 +711,7 @@ function createDuplicateGroup(group, groupNumber) {
         imageDiv.className = 'text-center';
         
         const imageUrl = item.static_url || `/uploads/${item.image_name}`;
-        const score = item.score !== 'base' ? ((item.enhanced_score || item.score) * 100).toFixed(1) + '%' : 'Base';
+        const score = item.score !== 'base' ? ((item.final_score || item.score) * 100).toFixed(1) + '%' : 'Base';
         
         imageDiv.innerHTML = `
             <img src="${imageUrl}" alt="${item.image_name}" 

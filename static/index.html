@@ -205,31 +205,25 @@
                                 <div class="text-xs text-gray-500 mt-1">Enhance search quality</div>
                             </div>
 
-                            <!-- LSH Search Control -->
+                            <!-- CLEAN LSH Status (Always Enabled) -->
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-2">
                                     <i class="fas fa-rocket mr-1"></i>
-                                    30M+ Scale Search
+                                    CLEAN LSH Optimization
                                 </label>
                                 <div class="space-y-2">
-                                    <label class="flex items-center gap-2 cursor-pointer">
-                                        <input type="radio" name="lshSearch" id="lshAuto" value="auto" checked class="w-4 h-4 text-primary focus:ring-primary">
-                                        <span class="text-sm text-gray-700">Auto-detect</span>
-                                    </label>
-                                    <label class="flex items-center gap-2 cursor-pointer">
-                                        <input type="radio" name="lshSearch" id="lshForce" value="force" class="w-4 h-4 text-primary focus:ring-primary">
-                                        <span class="text-sm text-gray-700">Force LSH (30M+ images)</span>
-                                    </label>
-                                    <label class="flex items-center gap-2 cursor-pointer">
-                                        <input type="radio" name="lshSearch" id="lshDisable" value="disable" class="w-4 h-4 text-primary focus:ring-primary">
-                                        <span class="text-sm text-gray-700">Standard search only</span>
-                                    </label>
+                                    <div class="flex items-center gap-2 bg-green-50 p-2 rounded">
+                                        <div class="w-4 h-4 bg-green-500 rounded-full flex items-center justify-center">
+                                            <i class="fas fa-check text-white text-xs"></i>
+                                        </div>
+                                        <span class="text-sm text-green-700 font-medium">LSH Always Enabled</span>
+                                    </div>
                                 </div>
                                 <div class="text-xs text-gray-500 mt-1">
-                                    <div id="lshDescription">Auto-detects optimal method based on dataset size</div>
-                                    <div class="mt-1 text-blue-600 hidden" id="lshStatus">
+                                    <div>🚀 Maximum performance with LSH-only approach</div>
+                                    <div class="mt-1 text-green-600">
                                         <i class="fas fa-info-circle mr-1"></i>
-                                        <span id="lshStatusText">Checking LSH availability...</span>
+                                        <span>No configuration needed - automatically optimized</span>
                                     </div>
                                 </div>
                             </div>

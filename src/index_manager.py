@@ -1,5 +1,5 @@
 """
-Enhanced Index Management System for easy switching between Elasticsearch indexes.
+CLEAN Index Management System for managing Elasticsearch indexes with strict configuration.
 """
 
 import logging
@@ -8,8 +8,8 @@ from pathlib import Path
 import json
 from datetime import datetime
 
-from elasticsearch_utils import ElasticsearchVectorStore
-from config import settings
+from .elasticsearch_utils import ElasticsearchVectorStore
+from .config import settings
 
 logger = logging.getLogger(__name__)
 
