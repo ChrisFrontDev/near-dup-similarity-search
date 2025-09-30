@@ -208,6 +208,88 @@ function initializeAdvancedSearchOptions() {
             }
         });
     }
+    
+    // Initialize LSH search controls
+    initializeLSHControls();
+}
+
+function initializeLSHControls() {
+    const lshRadios = document.querySelectorAll('input[name="lshSearch"]');
+    const lshDescription = document.getElementById('lshDescription');
+    const lshStatus = document.getElementById('lshStatus');
+    const lshStatusText = document.getElementById('lshStatusText');
+    
+    // Update description based on selection
+    function updateLSHDescription() {
+        const selectedValue = document.querySelector('input[name="lshSearch"]:checked').value;
+        
+        switch(selectedValue) {
+            case 'auto':
+                lshDescription.textContent = 'Auto-detects optimal method based on dataset size';
+                break;
+            case 'force':
+                lshDescription.textContent = 'Forces LSH search for maximum speed on large datasets (30M+ images)';
+                break;
+            case 'disable':
+                lshDescription.textContent = 'Uses standard Elasticsearch search only (good for smaller datasets)';
+                break;
+        }
+    }
+    
+    // Add event listeners to radio buttons
+    lshRadios.forEach(radio => {
+        radio.addEventListener('change', updateLSHDescription);
+    });
+    
+    // Check LSH availability and dataset size
+    checkLSHAvailability();
+}
+
+async function checkLSHAvailability() {
+    const lshStatus = document.getElementById('lshStatus');
+    const lshStatusText = document.getElementById('lshStatusText');
+    
+    try {
+        // Check search stats for LSH availability and dataset size
+        const response = await fetch('/search/stats');
+        if (response.ok) {
+            const data = await response.json();
+            const stats = data.stats;
+            
+            const lshAvailable = stats.enhanced_search_engine?.lsh_search_engine_available || false;
+            const datasetSize = stats.dataset_size || 0;
+            const recommendedMethod = stats.recommended_search_method || 'Elasticsearch';
+            
+            lshStatus.classList.remove('hidden');
+            
+            if (lshAvailable) {
+                if (datasetSize >= 100000) {
+                    lshStatusText.innerHTML = `
+                        <span class="text-green-600">
+                            LSH available • ${datasetSize.toLocaleString()} images • 
+                            Recommended: ${recommendedMethod}
+                        </span>
+                    `;
+                } else {
+                    lshStatusText.innerHTML = `
+                        <span class="text-blue-600">
+                            LSH available • ${datasetSize.toLocaleString()} images • 
+                            Standard search optimal
+                        </span>
+                    `;
+                }
+            } else {
+                lshStatusText.innerHTML = `
+                    <span class="text-amber-600">
+                        LSH not available • Install datasketch for 30M+ scale
+                    </span>
+                `;
+            }
+        }
+    } catch (error) {
+        console.warn('Could not check LSH availability:', error);
+        lshStatusText.textContent = 'LSH status unknown';
+    }
 }
 
 // Perform similarity search
@@ -224,6 +306,11 @@ async function performSearch() {
     const minQualityScore = parseFloat(document.getElementById('minQualityScore')?.value || '0.1');
     const enableCategoryBoost = document.getElementById('enableCategoryBoost')?.checked !== false;
     const enableReranking = document.getElementById('enableReranking')?.checked !== false;
+    
+    // Get LSH search option
+    const lshSearchOption = document.querySelector('input[name="lshSearch"]:checked')?.value || 'auto';
+    const forceLshSearch = lshSearchOption === 'force' ? true : 
+                          lshSearchOption === 'disable' ? false : null;
     
     if (!queryImage) {
         showToast('Please select a query image', 'warning');
@@ -268,6 +355,11 @@ async function performSearch() {
         formData.append('enable_category_boost', enableCategoryBoost);
         formData.append('enable_reranking', enableReranking);
         
+        // Add LSH search parameter
+        if (forceLshSearch !== null) {
+            formData.append('force_lsh_search', forceLshSearch);
+        }
+        
         const response = await fetch('/search', {
             method: 'POST',
             body: formData
@@ -304,6 +396,9 @@ function displaySearchResults(data) {
     resultsSection.classList.remove('hidden');
     resultsGrid.innerHTML = '';
     
+    // Update search metadata
+    updateSearchMetadata(data);
+    
     if (data.results && data.results.length > 0) {
         data.results.forEach(result => {
             const resultItem = createResultItem(result);
@@ -311,6 +406,110 @@ function displaySearchResults(data) {
         });
     } else {
         resultsGrid.innerHTML = '<div class="col-span-full text-center text-gray-500 py-8">No similar images found</div>';
+    }
+}
+
+// Update search metadata display
+function updateSearchMetadata(data) {
+    const resultCount = document.getElementById('resultCount');
+    const datasetSize = document.getElementById('datasetSize');
+    const searchMethod = document.getElementById('searchMethod');
+    const performanceStatus = document.getElementById('performanceStatus');
+    const searchDetails = document.getElementById('searchDetails');
+    
+    // Update basic counts
+    if (resultCount) resultCount.textContent = data.results_count || 0;
+    
+    // Update dataset size
+    if (datasetSize) {
+        const size = data.dataset_size;
+        if (size && size !== 'unknown') {
+            datasetSize.textContent = typeof size === 'number' ? size.toLocaleString() : size;
+        } else {
+            datasetSize.textContent = 'Unknown';
+        }
+    }
+    
+    // Update search method with visual indicators
+    if (searchMethod) {
+        const method = data.search_method || 'standard_elasticsearch';
+        let methodText = '';
+        let methodClass = '';
+        
+        switch (method) {
+            case 'lsh_hybrid':
+                methodText = 'LSH + Elasticsearch';
+                methodClass = 'text-green-600';
+                break;
+            case 'elasticsearch_fallback':
+                methodText = 'ES (LSH fallback)';
+                methodClass = 'text-yellow-600';
+                break;
+            case 'standard_elasticsearch':
+            case 'es_standard':
+            default:
+                methodText = 'Standard Elasticsearch';
+                methodClass = 'text-blue-600';
+                break;
+        }
+        
+        searchMethod.innerHTML = `<span class="${methodClass}">${methodText}</span>`;
+    }
+    
+    // Update performance status
+    if (performanceStatus) {
+        const optimized = data.performance_optimized || false;
+        const lshEnabled = data.lsh_enabled || false;
+        const lshAvailable = data.lsh_available || false;
+        
+        let statusText = '';
+        let statusClass = '';
+        
+        if (optimized && data.search_method && data.search_method.includes('lsh')) {
+            statusText = 'Optimized';
+            statusClass = 'text-green-600';
+        } else if (lshAvailable && !lshEnabled) {
+            statusText = 'Can optimize';
+            statusClass = 'text-orange-600';
+        } else if (!lshAvailable && data.dataset_size > 100000) {
+            statusText = 'Needs LSH';
+            statusClass = 'text-red-600';
+        } else {
+            statusText = 'Standard';
+            statusClass = 'text-blue-600';
+        }
+        
+        performanceStatus.innerHTML = `<span class="${statusClass}">${statusText}</span>`;
+    }
+    
+    // Update detailed information
+    if (searchDetails) {
+        const details = [];
+        
+        if (data.features_used) {
+            details.push(`Features: ${data.features_used}`);
+        }
+        
+        if (data.similarity_metric) {
+            details.push(`Similarity: ${data.similarity_metric}`);
+        }
+        
+        if (data.min_score) {
+            details.push(`Min Score: ${(data.min_score * 100).toFixed(0)}%`);
+        }
+        
+        // Add performance hint based on dataset size and method
+        if (data.dataset_size && typeof data.dataset_size === 'number') {
+            if (data.dataset_size >= 1000000 && data.search_method === 'standard_elasticsearch') {
+                details.push('💡 Tip: Enable LSH search for better performance on large datasets');
+            } else if (data.dataset_size >= 100000 && !data.lsh_available) {
+                details.push('💡 Tip: Install datasketch library for LSH optimization');
+            } else if (data.search_method === 'lsh_hybrid') {
+                details.push('🚀 Using optimized LSH search for maximum performance');
+            }
+        }
+        
+        searchDetails.textContent = details.join(' • ');
     }
 }
 

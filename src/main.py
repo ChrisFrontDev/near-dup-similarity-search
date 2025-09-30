@@ -4,6 +4,7 @@ Drop-in replacement for main.py with ensemble features.
 """
 
 import logging
+import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import shutil
@@ -256,7 +257,8 @@ async def search_similar_images_enhanced(
     similarity_metric: Optional[str] = Form("weighted", description="Similarity algorithm (cosine, euclidean, weighted)"),
     min_quality_score: Optional[float] = Form(0.1, description="Minimum quality threshold"),
     enable_category_boost: Optional[bool] = Form(True, description="Enable category-based result boosting"),
-    enable_reranking: Optional[bool] = Form(True, description="Enable smart result re-ranking")
+    enable_reranking: Optional[bool] = Form(True, description="Enable smart result re-ranking"),
+    force_lsh_search: Optional[bool] = Form(None, description="Force LSH search (True/False/None for auto-detection)")
 ):
     """Enhanced similarity search with ensemble features."""
     if enhanced_search_engine is None:
@@ -272,19 +274,29 @@ async def search_similar_images_enhanced(
         file.file.close()
 
     try:
-        # Use enhanced search with ensemble features
+        # Use enhanced search with ensemble features and optional LSH
         # Use unlimited results if k is None, otherwise use the specified limit
-        k_limit = k if k is not None else 1000  # Cap at 1000 to avoid Elasticsearch num_candidates limit
-        results = enhanced_search_engine.search_similar_enhanced(
-            temp_path,
-            k=k_limit,
-            min_score=min_score,
-            category_filter=category_filter,
-            similarity_metric=similarity_metric,
-            min_quality_score=min_quality_score,
-            enable_category_boost=enable_category_boost,
-            enable_reranking=enable_reranking
-        )
+        k_limit = k if k is not None else 1000  # Cap at 1000 for standard search, LSH can handle more
+        
+        # Override LSH search setting if specified
+        original_lsh_setting = enhanced_search_engine.config.enable_lsh_search
+        if force_lsh_search is not None:
+            enhanced_search_engine.config.enable_lsh_search = force_lsh_search
+        
+        try:
+            results = enhanced_search_engine.search_similar_enhanced(
+                temp_path,
+                k=k_limit,
+                min_score=min_score,
+                category_filter=category_filter,
+                similarity_metric=similarity_metric,
+                min_quality_score=min_quality_score,
+                enable_category_boost=enable_category_boost,
+                enable_reranking=enable_reranking
+            )
+        finally:
+            # Restore original LSH setting
+            enhanced_search_engine.config.enable_lsh_search = original_lsh_setting
         
         # Add static URLs to results
         for result in results:
@@ -313,6 +325,23 @@ async def search_similar_images_enhanced(
             features_used = "Unknown"
             search_type = "unknown"
         
+        # Determine search method used
+        search_method = "standard_elasticsearch"
+        if results and len(results) > 0:
+            # Check if any result has LSH search method metadata
+            first_result_method = results[0].get('search_method', 'es_standard')
+            if 'lsh' in first_result_method:
+                search_method = "lsh_hybrid"
+            elif 'es_fallback' in first_result_method:
+                search_method = "elasticsearch_fallback"
+        
+        # Get current dataset size for context
+        try:
+            index_info = enhanced_search_engine.vector_store.es.indices.stats(index=current_index)
+            total_docs = index_info['indices'][current_index]['total']['docs']['count']
+        except Exception:
+            total_docs = 'unknown'
+        
         return {
             "query_file": file.filename,
             "results_count": len(results),
@@ -322,7 +351,13 @@ async def search_similar_images_enhanced(
             "similarity_metric": similarity_metric,
             "k_limit": k,
             "unlimited_results": k is None,
-            "min_score": min_score
+            "min_score": min_score,
+            # New 30M scale search information
+            "search_method": search_method,
+            "dataset_size": total_docs,
+            "lsh_enabled": enhanced_search_engine.config.enable_lsh_search,
+            "lsh_available": enhanced_search_engine.lsh_search_engine is not None,
+            "performance_optimized": search_method in ["lsh_hybrid", "elasticsearch_fallback"]
         }
     except Exception as e:
         logger.error(f"Error in enhanced search for {file.filename}: {e}")
@@ -684,6 +719,159 @@ async def switch_index(index_name: str = Form(...)):
     except Exception as e:
         logger.error(f"Error switching to index {index_name}: {e}")
         raise HTTPException(status_code=500, detail=f"Error switching index: {str(e)}")
+
+
+# New Search Optimization Endpoints for 30M+ Images
+
+@app.get("/search/stats")
+async def get_search_engine_stats():
+    """Get comprehensive statistics about search engine capabilities and performance."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized")
+    
+    try:
+        stats = enhanced_search_engine.get_search_engine_stats()
+        return {
+            "status": "success",
+            "stats": stats,
+            "timestamp": time.time()
+        }
+    except Exception as e:
+        logger.error(f"Error getting search stats: {e}")
+        raise HTTPException(status_code=500, detail=f"Error getting search statistics: {str(e)}")
+
+
+@app.post("/search/optimize")
+async def optimize_search_for_dataset():
+    """Optimize search engine configuration based on current dataset size."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized")
+    
+    try:
+        optimization_results = enhanced_search_engine.optimize_for_dataset_size(force_rebuild=False)
+        return {
+            "status": "success",
+            "optimization_results": optimization_results,
+            "timestamp": time.time()
+        }
+    except Exception as e:
+        logger.error(f"Error optimizing search: {e}")
+        raise HTTPException(status_code=500, detail=f"Error optimizing search: {str(e)}")
+
+
+@app.post("/search/rebuild-indexes")
+async def rebuild_search_indexes():
+    """Rebuild search indexes for optimal performance (LSH + duplicate detection)."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized")
+    
+    try:
+        rebuild_results = enhanced_search_engine.rebuild_search_indexes()
+        return {
+            "status": "success",
+            "rebuild_results": rebuild_results,
+            "timestamp": time.time()
+        }
+    except Exception as e:
+        logger.error(f"Error rebuilding indexes: {e}")
+        raise HTTPException(status_code=500, detail=f"Error rebuilding indexes: {str(e)}")
+
+
+@app.post("/search/clear-cache")
+async def clear_search_cache():
+    """Clear search results cache for fresh results."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized")
+    
+    try:
+        # Clear LSH search cache if available
+        if enhanced_search_engine.lsh_search_engine:
+            enhanced_search_engine.lsh_search_engine.clear_cache()
+            return {
+                "status": "success",
+                "message": "Search cache cleared successfully",
+                "timestamp": time.time()
+            }
+        else:
+            return {
+                "status": "success", 
+                "message": "No cache to clear (LSH search not available)",
+                "timestamp": time.time()
+            }
+    except Exception as e:
+        logger.error(f"Error clearing cache: {e}")
+        raise HTTPException(status_code=500, detail=f"Error clearing cache: {str(e)}")
+
+
+@app.get("/search/performance-guide")
+async def get_performance_optimization_guide():
+    """Get recommendations for optimizing search performance based on current dataset."""
+    if enhanced_search_engine is None:
+        raise HTTPException(status_code=500, detail="Enhanced search engine not initialized")
+    
+    try:
+        # Get current dataset size
+        try:
+            index_info = enhanced_search_engine.vector_store.es.indices.stats(index=enhanced_search_engine.vector_store.index_name)
+            total_docs = index_info['indices'][enhanced_search_engine.vector_store.index_name]['total']['docs']['count']
+        except Exception:
+            total_docs = 0
+        
+        # Generate recommendations based on dataset size
+        recommendations = []
+        
+        if total_docs >= 30_000_000:
+            recommendations = [
+                "🚀 MASSIVE DATASET (30M+ images) - LSH search is CRITICAL",
+                "✅ Enable LSH search: /search?force_lsh_search=true",
+                "✅ Build LSH index: POST /search/rebuild-indexes",  
+                "⚡ Expected search time: 1-5 seconds vs hours without LSH",
+                "🔧 Optimize ES heap: 32+ GB RAM recommended",
+                "📊 Monitor with: GET /search/stats"
+            ]
+        elif total_docs >= 10_000_000:
+            recommendations = [
+                "🔥 VERY LARGE DATASET (10M+ images) - LSH strongly recommended",
+                "✅ Enable LSH search for best performance",
+                "⚡ Expected search time: 0.5-2 seconds",
+                "🔧 Optimize ES heap: 16+ GB RAM recommended"
+            ]
+        elif total_docs >= 1_000_000:
+            recommendations = [
+                "📈 LARGE DATASET (1M+ images) - Consider LSH for performance",
+                "⚡ LSH can improve search time from minutes to seconds", 
+                "🔧 Standard ES search may still work but slower"
+            ]
+        elif total_docs >= 100_000:
+            recommendations = [
+                "📊 MEDIUM DATASET (100K+ images) - LSH available but optional",
+                "⚡ Standard ES search should work well",
+                "🔧 LSH provides marginal benefits"
+            ]
+        else:
+            recommendations = [
+                "📋 SMALL DATASET (<100K images) - Standard ES search optimal",
+                "⚡ Expected search time: <1 second",
+                "🔧 No optimization needed"
+            ]
+        
+        return {
+            "dataset_size": total_docs,
+            "recommendations": recommendations,
+            "lsh_available": enhanced_search_engine.lsh_search_engine is not None,
+            "lsh_enabled": enhanced_search_engine.config.enable_lsh_search,
+            "current_search_method": "LSH" if (total_docs >= enhanced_search_engine.config.lsh_auto_threshold and enhanced_search_engine.config.enable_lsh_search) else "Elasticsearch",
+            "optimization_endpoints": {
+                "get_stats": "GET /search/stats",
+                "optimize": "POST /search/optimize", 
+                "rebuild_indexes": "POST /search/rebuild-indexes",
+                "clear_cache": "POST /search/clear-cache"
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Error generating performance guide: {e}")
+        raise HTTPException(status_code=500, detail=f"Error generating performance guide: {str(e)}")
 
 
 @app.post("/indexes/create")

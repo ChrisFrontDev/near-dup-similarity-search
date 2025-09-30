@@ -14,31 +14,43 @@ from model_factory import ConfigurableFeatureExtractor, create_feature_extractor
 from elasticsearch_utils import ElasticsearchVectorStore
 from config import settings
 
-# Large-scale duplicate detection
+# Large-scale duplicate detection and similarity search
 try:
     from lsh_duplicate_detector import LSHDuplicateDetector, LSHConfig, create_lsh_detector
+    from lsh_similarity_search import LSHSimilaritySearchEngine, LSHSearchConfig, create_lsh_similarity_search_engine
     LSH_AVAILABLE = True
 except ImportError:
     LSH_AVAILABLE = False
-    logging.warning("LSH duplicate detector not available. For large-scale processing (>1M images), install datasketch: pip install datasketch")
+    logging.warning("LSH components not available. For large-scale processing (>1M images), install datasketch: pip install datasketch")
 
 logger = logging.getLogger(__name__)
 
 @dataclass
 class SearchConfig:
-    """Configuration for enhanced similarity search."""
+    """Configuration for enhanced similarity search with LSH support for 30M+ images."""
     # New model factory (recommended, enabled by default)
     use_configurable_models: bool = True  # Use new model factory (default)
     model_configs: List[str] = field(default_factory=list)  # e.g., ['dinov2-large', 'clip-base']
+    
     # Legacy ensemble (for backward compatibility)
     use_ensemble: bool = False  # Legacy ensemble (disabled by default)
     ensemble_models: List[str] = field(default_factory=lambda: ["dinov2", "clip"])
+    
     # Common settings
     similarity_metric: str = "weighted"  # cosine, euclidean, weighted
     enable_category_boost: bool = True
     enable_reranking: bool = True
     feature_fusion: str = "weighted_concat"
     min_quality_score: float = 0.1
+    
+    # LSH Search Settings for 30M+ images
+    enable_lsh_search: bool = True        # Enable LSH-based similarity search for large datasets
+    lsh_auto_threshold: int = 100000      # Auto-enable LSH for datasets larger than this
+    lsh_similarity_threshold: float = 0.75 # LSH threshold for candidate selection (lower = more recall)
+    lsh_max_candidates: int = 1000        # Maximum LSH candidates before ES refinement
+    lsh_es_refinement_limit: int = 500    # Max candidates sent to ES for exact scoring
+    lsh_cache_results: bool = True        # Cache search results for performance
+    lsh_fallback_to_es: bool = True       # Fallback to standard ES if LSH fails
 
 class EnhancedSimilaritySearchEngine:
     """
@@ -105,7 +117,7 @@ class EnhancedSimilaritySearchEngine:
         feature_dim = self.feature_extractor.get_feature_dimension() if hasattr(self.feature_extractor, 'get_feature_dimension') else 768
         self.vector_store.create_index(feature_dimension=feature_dim)
         
-        # Initialize LSH detector for large-scale processing
+        # Initialize LSH detector for large-scale duplicate detection
         self.lsh_detector = None
         if LSH_AVAILABLE:
             try:
@@ -113,6 +125,20 @@ class EnhancedSimilaritySearchEngine:
                 logger.info("LSH detector initialized for large-scale duplicate detection")
             except Exception as e:
                 logger.warning(f"Failed to initialize LSH detector: {e}")
+        
+        # Initialize LSH similarity search engine for 30M+ image search
+        self.lsh_search_engine = None
+        if LSH_AVAILABLE and self.config.enable_lsh_search:
+            try:
+                self.lsh_search_engine = create_lsh_similarity_search_engine(
+                    vector_store=self.vector_store,
+                    lsh_threshold=self.config.lsh_similarity_threshold,
+                    max_lsh_candidates=self.config.lsh_max_candidates,
+                    es_refinement_limit=self.config.lsh_es_refinement_limit
+                )
+                logger.info("LSH similarity search engine initialized for large-scale search")
+            except Exception as e:
+                logger.warning(f"Failed to initialize LSH similarity search engine: {e}")
         
         logger.info("Enhanced Similarity Search Engine initialized successfully")
 
@@ -304,11 +330,11 @@ class EnhancedSimilaritySearchEngine:
             
             extraction_time = time.time() - start_time
             
-            # Base search with Elasticsearch
-            base_results = self.vector_store.search_similar(
-                query_features, 
-                k=k*2,  # Get more candidates for re-ranking
-                min_score=min_score*0.8,  # Lower threshold for re-ranking
+            # Determine search strategy: LSH for large datasets, ES for smaller ones
+            base_results = self._search_with_optimal_strategy(
+                query_features=query_features,
+                k=k,
+                min_score=min_score,
                 exclude_path=str(query_image_path)
             )
             
@@ -356,6 +382,76 @@ class EnhancedSimilaritySearchEngine:
             self.config.min_quality_score = original_min_quality_score
             self.config.enable_category_boost = original_enable_category_boost
             self.config.enable_reranking = original_enable_reranking
+
+    def _search_with_optimal_strategy(self,
+                                     query_features: List[float],
+                                     k: int,
+                                     min_score: float,
+                                     exclude_path: str = None) -> List[Dict[str, Any]]:
+        """
+        Choose optimal search strategy: LSH for large datasets, ES for smaller ones.
+        
+        Args:
+            query_features: Query feature vector
+            k: Number of results to return
+            min_score: Minimum similarity score
+            exclude_path: Path to exclude from results
+            
+        Returns:
+            List of search results
+        """
+        # Determine dataset size to choose search strategy
+        try:
+            index_info = self.vector_store.es.indices.stats(index=self.vector_store.index_name)
+            total_docs = index_info['indices'][self.vector_store.index_name]['total']['docs']['count']
+        except Exception as e:
+            logger.warning(f"Could not determine dataset size: {e}, defaulting to ES search")
+            total_docs = 0
+
+        # Strategy 1: Use LSH search for large datasets (30M+ images)
+        if (total_docs >= self.config.lsh_auto_threshold and 
+            self.lsh_search_engine is not None and 
+            self.config.enable_lsh_search):
+            
+            logger.info(f"🚀 Using LSH search for large dataset ({total_docs:,} images)")
+            
+            try:
+                # Use LSH search with more candidates for re-ranking
+                lsh_results = self.lsh_search_engine.search_similar_lsh(
+                    query_features=query_features,
+                    k=k*3,  # Get more candidates for re-ranking
+                    min_score=min_score*0.7,  # Lower threshold for re-ranking
+                    exclude_path=exclude_path
+                )
+                
+                logger.info(f"LSH search found {len(lsh_results)} candidates")
+                return lsh_results
+                
+            except Exception as e:
+                logger.error(f"LSH search failed: {e}")
+                if self.config.lsh_fallback_to_es:
+                    logger.info("Falling back to standard Elasticsearch search")
+                    # Fall through to ES search
+                else:
+                    raise e
+
+        # Strategy 2: Use standard Elasticsearch search for smaller datasets
+        logger.info(f"📊 Using standard ES search for dataset ({total_docs:,} images)")
+        
+        try:
+            base_results = self.vector_store.search_similar(
+                query_features=np.array(query_features), 
+                k=k*2,  # Get more candidates for re-ranking
+                min_score=min_score*0.8,  # Lower threshold for re-ranking
+                exclude_path=exclude_path
+            )
+            
+            logger.info(f"ES search found {len(base_results)} candidates")
+            return base_results
+            
+        except Exception as e:
+            logger.error(f"Standard ES search failed: {e}")
+            return []
 
     def _rescore_results_enhanced(self, 
                                  query_features: List[float],
@@ -587,6 +683,149 @@ class EnhancedSimilaritySearchEngine:
         
         # Original optimized approach for smaller datasets
         return self._find_duplicates_standard(threshold, batch_size, max_results_per_image)
+
+    def get_search_engine_stats(self) -> Dict[str, Any]:
+        """
+        Get comprehensive statistics about the search engine capabilities.
+        
+        Returns:
+            Dictionary with search engine statistics
+        """
+        stats = {
+            'enhanced_search_engine': {
+                'feature_extractor': type(self.feature_extractor).__name__,
+                'vector_store_index': self.vector_store.index_name,
+                'lsh_detector_available': self.lsh_detector is not None,
+                'lsh_search_engine_available': self.lsh_search_engine is not None,
+                'config': {
+                    'similarity_metric': self.config.similarity_metric,
+                    'enable_reranking': self.config.enable_reranking,
+                    'enable_category_boost': self.config.enable_category_boost,
+                    'enable_lsh_search': self.config.enable_lsh_search,
+                    'lsh_auto_threshold': self.config.lsh_auto_threshold
+                }
+            }
+        }
+        
+        # Get dataset size
+        try:
+            index_info = self.vector_store.es.indices.stats(index=self.vector_store.index_name)
+            total_docs = index_info['indices'][self.vector_store.index_name]['total']['docs']['count']
+            stats['dataset_size'] = total_docs
+            stats['recommended_search_method'] = 'LSH' if total_docs >= self.config.lsh_auto_threshold else 'Elasticsearch'
+        except Exception as e:
+            stats['dataset_size'] = 'unknown'
+            stats['dataset_size_error'] = str(e)
+        
+        # Get LSH search engine stats if available
+        if self.lsh_search_engine:
+            try:
+                lsh_stats = self.lsh_search_engine.get_search_stats()
+                stats['lsh_search_engine'] = lsh_stats
+            except Exception as e:
+                stats['lsh_search_engine'] = {'error': str(e)}
+        
+        return stats
+
+    def rebuild_search_indexes(self) -> Dict[str, bool]:
+        """
+        Rebuild search indexes for optimal performance.
+        
+        Returns:
+            Dictionary indicating success of each rebuild operation
+        """
+        results = {}
+        
+        # Rebuild LSH search index if available
+        if self.lsh_search_engine:
+            logger.info("Rebuilding LSH search index...")
+            try:
+                results['lsh_search_index'] = self.lsh_search_engine.rebuild_lsh_index()
+            except Exception as e:
+                logger.error(f"Failed to rebuild LSH search index: {e}")
+                results['lsh_search_index'] = False
+        else:
+            results['lsh_search_index'] = 'not_available'
+        
+        # Rebuild LSH duplicate detection index if available
+        if self.lsh_detector:
+            logger.info("Rebuilding LSH duplicate detection index...")
+            try:
+                # Clear existing index and rebuild
+                self.lsh_detector.lsh_index = None
+                indexed_count = self.lsh_detector.build_lsh_index()
+                results['lsh_duplicate_index'] = indexed_count > 0
+            except Exception as e:
+                logger.error(f"Failed to rebuild LSH duplicate index: {e}")
+                results['lsh_duplicate_index'] = False
+        else:
+            results['lsh_duplicate_index'] = 'not_available'
+        
+        return results
+
+    def optimize_for_dataset_size(self, force_rebuild: bool = False) -> Dict[str, Any]:
+        """
+        Optimize search engine configuration based on current dataset size.
+        
+        Args:
+            force_rebuild: Force rebuild indexes even if not needed
+            
+        Returns:
+            Dictionary with optimization results
+        """
+        try:
+            index_info = self.vector_store.es.indices.stats(index=self.vector_store.index_name)
+            total_docs = index_info['indices'][self.vector_store.index_name]['total']['docs']['count']
+        except Exception as e:
+            return {'error': f"Could not determine dataset size: {e}"}
+        
+        optimization_results = {
+            'dataset_size': total_docs,
+            'optimizations_applied': [],
+            'recommendations': []
+        }
+        
+        # Large dataset optimizations (100K+)
+        if total_docs >= self.config.lsh_auto_threshold:
+            optimization_results['recommendations'].append('Use LSH search for optimal performance')
+            
+            # Enable LSH search if not already enabled
+            if not self.config.enable_lsh_search:
+                self.config.enable_lsh_search = True
+                optimization_results['optimizations_applied'].append('Enabled LSH search')
+            
+            # Ensure LSH search engine is available
+            if self.lsh_search_engine is None and LSH_AVAILABLE:
+                try:
+                    self.lsh_search_engine = create_lsh_similarity_search_engine(
+                        vector_store=self.vector_store,
+                        lsh_threshold=self.config.lsh_similarity_threshold,
+                        max_lsh_candidates=self.config.lsh_max_candidates,
+                        es_refinement_limit=self.config.lsh_es_refinement_limit
+                    )
+                    optimization_results['optimizations_applied'].append('Initialized LSH search engine')
+                except Exception as e:
+                    optimization_results['warnings'] = [f"Could not initialize LSH search engine: {e}"]
+            
+            # Build LSH index if needed or forced
+            if self.lsh_search_engine and (force_rebuild or not self.lsh_search_engine.lsh_detector.lsh_index):
+                try:
+                    if self.lsh_search_engine.ensure_lsh_index_built():
+                        optimization_results['optimizations_applied'].append('Built LSH search index')
+                    else:
+                        optimization_results['warnings'] = optimization_results.get('warnings', []) + ['Failed to build LSH index']
+                except Exception as e:
+                    optimization_results['warnings'] = optimization_results.get('warnings', []) + [f"LSH index build error: {e}"]
+        
+        # Small dataset optimizations
+        else:
+            optimization_results['recommendations'].append('Standard Elasticsearch search is optimal for this dataset size')
+            
+            # For very large datasets, suggest LSH anyway
+            if total_docs > 1_000_000:
+                optimization_results['recommendations'].append('Consider enabling LSH search for better performance with 1M+ images')
+        
+        return optimization_results
 
     def _find_duplicates_standard(self, 
                                  threshold: float,

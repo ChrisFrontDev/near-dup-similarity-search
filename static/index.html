@@ -204,6 +204,35 @@
                                 </div>
                                 <div class="text-xs text-gray-500 mt-1">Enhance search quality</div>
                             </div>
+
+                            <!-- LSH Search Control -->
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    <i class="fas fa-rocket mr-1"></i>
+                                    30M+ Scale Search
+                                </label>
+                                <div class="space-y-2">
+                                    <label class="flex items-center gap-2 cursor-pointer">
+                                        <input type="radio" name="lshSearch" id="lshAuto" value="auto" checked class="w-4 h-4 text-primary focus:ring-primary">
+                                        <span class="text-sm text-gray-700">Auto-detect</span>
+                                    </label>
+                                    <label class="flex items-center gap-2 cursor-pointer">
+                                        <input type="radio" name="lshSearch" id="lshForce" value="force" class="w-4 h-4 text-primary focus:ring-primary">
+                                        <span class="text-sm text-gray-700">Force LSH (30M+ images)</span>
+                                    </label>
+                                    <label class="flex items-center gap-2 cursor-pointer">
+                                        <input type="radio" name="lshSearch" id="lshDisable" value="disable" class="w-4 h-4 text-primary focus:ring-primary">
+                                        <span class="text-sm text-gray-700">Standard search only</span>
+                                    </label>
+                                </div>
+                                <div class="text-xs text-gray-500 mt-1">
+                                    <div id="lshDescription">Auto-detects optimal method based on dataset size</div>
+                                    <div class="mt-1 text-blue-600 hidden" id="lshStatus">
+                                        <i class="fas fa-info-circle mr-1"></i>
+                                        <span id="lshStatusText">Checking LSH availability...</span>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <div class="mt-4">
@@ -220,6 +249,30 @@
                         <i class="fas fa-images text-primary mr-2"></i>
                         Search Results
                     </h2>
+                    
+                    <!-- Search Metadata -->
+                    <div class="bg-gray-50 rounded-lg p-4 mb-6" id="searchMetadata">
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
+                            <div class="flex items-center gap-2">
+                                <i class="fas fa-chart-line text-blue-500"></i>
+                                <span class="text-gray-700">Results: <span class="font-medium" id="resultCount">0</span></span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <i class="fas fa-database text-purple-500"></i>
+                                <span class="text-gray-700">Dataset: <span class="font-medium" id="datasetSize">-</span></span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <i class="fas fa-cog text-orange-500"></i>
+                                <span class="text-gray-700">Method: <span class="font-medium" id="searchMethod">-</span></span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <i class="fas fa-rocket text-green-500"></i>
+                                <span class="text-gray-700">Performance: <span class="font-medium" id="performanceStatus">-</span></span>
+                            </div>
+                        </div>
+                        <div class="mt-2 text-xs text-gray-600" id="searchDetails"></div>
+                    </div>
+                    
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" id="resultsGrid"></div>
                 </div>
             </div>
