@@ -57,10 +57,7 @@ class ElasticsearchVectorStore:
             http_compress=True,  # Enable HTTP compression (30% bandwidth savings)
             sniff_on_start=False,  # Disable node discovery for single node
             sniff_on_connection_fail=False,
-            sniff_timeout=0.1,
-            # Connection management
-            dead_timeout=60,
-            max_timeout=120
+            sniff_timeout=0.1
         )
         
         logger.info(f"Connected to Elasticsearch at {self.host}:{self.port}")
