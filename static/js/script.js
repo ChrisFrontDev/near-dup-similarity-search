@@ -5,6 +5,7 @@ let systemStats = {};
 let availableIndexes = [];
 let currentIndexData = null;
 let availableModels = {};
+let queryImageInfo = null; // Store query image for comparison view
 let activityStats = {
     uploadSessions: 0,
     searchQueries: 0,
@@ -335,9 +336,26 @@ async function performSearch() {
         return;
     }
     
-    showLoading('Searching for similar images...');
+    showProgressiveLoading('Searching for similar images...', [
+        'Extracting image features...',
+        'Finding LSH candidates...',
+        'Refining with Elasticsearch...',
+        'Ranking results...'
+    ]);
     
     try {
+        // Clean up previous query image URL if it exists
+        if (queryImageInfo && queryImageInfo.url) {
+            URL.revokeObjectURL(queryImageInfo.url);
+        }
+        
+        // Store query image info for comparison view
+        queryImageInfo = {
+            file: queryImage,
+            name: queryImage.name,
+            url: URL.createObjectURL(queryImage)
+        };
+        
         const formData = new FormData();
         formData.append('file', queryImage);
         if (maxResults !== null) {
@@ -383,6 +401,12 @@ async function performSearch() {
     } catch (error) {
         console.error('Search error:', error);
         showToast('Search failed: ' + error.message, 'error');
+        
+        // Clean up query image URL on error
+        if (queryImageInfo && queryImageInfo.url) {
+            URL.revokeObjectURL(queryImageInfo.url);
+            queryImageInfo = null;
+        }
     } finally {
         hideLoading();
     }
@@ -513,30 +537,142 @@ function updateSearchMetadata(data) {
     }
 }
 
-// Create result item element
+// Create result item element with enhanced scoring details
 function createResultItem(result) {
     const item = document.createElement('div');
     item.className = 'bg-white rounded-xl overflow-hidden shadow-lg hover:shadow-xl hover:scale-105 transition-all duration-200';
     
     const imageUrl = result.static_url || `/uploads/${result.image_name}`;
-    const score = (result.score * 100).toFixed(1);
+    const score = ((result.enhanced_score || result.score) * 100).toFixed(1);
     const category = result.metadata?.category || 'unknown';
+    
+    // Pure similarity - no extra details needed
+    
+    // Enhanced score indicator
+    let scoreClass = 'from-primary to-secondary';
+    const scoreValue = parseFloat(score);
+    if (scoreValue >= 90) {
+        scoreClass = 'from-green-500 to-green-600';
+    } else if (scoreValue >= 80) {
+        scoreClass = 'from-blue-500 to-blue-600';
+    } else if (scoreValue >= 70) {
+        scoreClass = 'from-yellow-500 to-yellow-600';
+    } else {
+        scoreClass = 'from-gray-500 to-gray-600';
+    }
     
     item.innerHTML = `
         <img src="${imageUrl}" alt="${result.image_name}" class="w-full h-40 object-cover" 
              onerror="this.src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjE2MCIgdmlld0JveD0iMCAwIDIwMCAxNjAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIyMDAiIGhlaWdodD0iMTYwIiBmaWxsPSIjRjNGNEY2Ii8+CjxwYXRoIGQ9Ik0xMDAgODBMMTEwIDkwSDkwTDEwMCA4MFoiIGZpbGw9IiM5Q0EzQUYiLz4KPHN2Zz4K'">
         <div class="p-4">
             <div class="flex items-center justify-between mb-2">
-                <span class="bg-gradient-to-r from-primary to-secondary text-white px-2 py-1 rounded-full text-xs font-medium">
-                    ${score}%
+                <span class="bg-gradient-to-r ${scoreClass} text-white px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1">
+                    ${scoreValue >= 90 ? '🎯' : scoreValue >= 80 ? '🔥' : scoreValue >= 70 ? '✨' : '📊'} ${score}%
                 </span>
                 <span class="text-xs text-gray-500 capitalize">${category}</span>
             </div>
-            <h3 class="font-medium text-gray-800 text-sm truncate">${result.image_name}</h3>
+            <h3 class="font-medium text-gray-800 text-sm truncate" title="${result.image_name}">${result.image_name}</h3>
         </div>
     `;
     
+    // Add click event for detailed view
+    item.addEventListener('click', () => showResultDetails(result));
+    
     return item;
+}
+
+// Show detailed result information
+function showResultDetails(result) {
+    const modal = document.createElement('div');
+    modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
+    
+    const imageUrl = result.static_url || `/uploads/${result.image_name}`;
+    const score = ((result.enhanced_score || result.score) * 100).toFixed(1);
+    
+    // Simple similarity info
+    const detailedScoring = `
+        <div class="bg-gray-50 rounded-lg p-4 mt-4">
+            <h4 class="font-medium text-gray-800 mb-3">Visual Similarity</h4>
+            <div class="text-sm">
+                <span class="text-gray-600">How similar this image looks to your query</span>
+            </div>
+        </div>
+    `;
+    
+    // Build query image section
+    let queryImageSection = '';
+    if (queryImageInfo) {
+        queryImageSection = `
+            <div class="text-center">
+                <h4 class="font-medium text-gray-800 mb-2">Your Query Image</h4>
+                <img src="${queryImageInfo.url}" alt="${queryImageInfo.name}" class="w-full rounded-lg shadow-lg">
+                <p class="text-xs text-gray-500 mt-2">${queryImageInfo.name}</p>
+            </div>
+        `;
+    }
+
+    modal.innerHTML = `
+        <div class="bg-white rounded-lg p-6 max-w-4xl w-full mx-4 max-h-90vh overflow-y-auto">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="text-xl font-semibold">Image Comparison</h3>
+                <button class="text-gray-500 hover:text-gray-700" onclick="this.closest('.fixed').remove()">
+                    <i class="fas fa-times text-xl"></i>
+                </button>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-6">
+                ${queryImageSection}
+                
+                <div class="text-center">
+                    <h4 class="font-medium text-gray-800 mb-2">Similar Image Found</h4>
+                    <img src="${imageUrl}" alt="${result.image_name}" class="w-full rounded-lg shadow-lg">
+                    <p class="text-xs text-gray-500 mt-2">${result.image_name}</p>
+                </div>
+            </div>
+            
+            <div class="text-center border-t pt-6">
+                <div class="mb-4">
+                    <span class="text-lg text-gray-600">Visual Similarity:</span>
+                    <span class="text-3xl font-bold text-primary ml-3">${score}%</span>
+                </div>
+                
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm bg-gray-50 rounded-lg p-4">
+                    <div>
+                        <span class="text-gray-600">Category:</span>
+                        <span class="font-medium ml-1 capitalize">${result.metadata?.category || 'unknown'}</span>
+                    </div>
+                    <div>
+                        <span class="text-gray-600">Search Method:</span>
+                        <span class="font-medium ml-1">LSH + Elasticsearch</span>
+                    </div>
+                    <div>
+                        <span class="text-gray-600">Algorithm:</span>
+                        <span class="font-medium ml-1">AI Feature Matching</span>
+                    </div>
+                </div>
+                
+                ${detailedScoring}
+            </div>
+        </div>
+    `;
+    
+    document.body.appendChild(modal);
+    
+    // Close on click outside or close button
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+            modal.remove();
+        }
+    });
+    
+    // Add keyboard support (ESC to close)
+    const closeModal = (e) => {
+        if (e.key === 'Escape') {
+            modal.remove();
+            document.removeEventListener('keydown', closeModal);
+        }
+    };
+    document.addEventListener('keydown', closeModal);
 }
 
 // Duplicates functionality
@@ -610,7 +746,7 @@ function createDuplicateGroup(group, groupNumber) {
         imageDiv.className = 'text-center';
         
         const imageUrl = item.static_url || `/uploads/${item.image_name}`;
-        const score = item.score !== 'base' ? (item.score * 100).toFixed(1) + '%' : 'Base';
+        const score = item.score !== 'base' ? ((item.enhanced_score || item.score) * 100).toFixed(1) + '%' : 'Base';
         
         imageDiv.innerHTML = `
             <img src="${imageUrl}" alt="${item.image_name}" 
@@ -693,7 +829,74 @@ function showLoading(message = 'Loading...') {
 
 function hideLoading() {
     const overlay = document.getElementById('loadingOverlay');
+    
+    // Clean up progress interval
+    if (overlay.progressInterval) {
+        clearInterval(overlay.progressInterval);
+        delete overlay.progressInterval;
+    }
+    
     overlay.classList.add('hidden');
+}
+
+// Progressive loading with detailed steps
+function showProgressiveLoading(mainMessage, steps) {
+    const overlay = document.getElementById('loadingOverlay');
+    const text = document.getElementById('loadingText');
+    
+    text.innerHTML = `
+        <div class="text-center">
+            <div class="text-lg font-semibold mb-4">${mainMessage}</div>
+            <div class="space-y-2" id="progressSteps">
+                ${steps.map((step, i) => `
+                    <div class="flex items-center text-sm text-gray-300" id="step-${i}">
+                        <div class="w-4 h-4 mr-3 border-2 border-gray-400 rounded-full" id="step-${i}-indicator"></div>
+                        ${step}
+                    </div>
+                `).join('')}
+            </div>
+            <div class="mt-4">
+                <div class="bg-gray-700 rounded-full h-2">
+                    <div class="bg-gradient-to-r from-blue-500 to-purple-500 h-2 rounded-full transition-all duration-300" 
+                         id="progressBar" style="width: 0%"></div>
+                </div>
+                <div class="text-xs text-gray-400 mt-2" id="progressText">Initializing...</div>
+            </div>
+        </div>
+    `;
+    
+    overlay.classList.remove('hidden');
+    
+    // Simulate progress steps
+    let currentStep = 0;
+    const totalSteps = steps.length;
+    
+    const progressInterval = setInterval(() => {
+        if (currentStep < totalSteps) {
+            // Mark current step as active
+            const indicator = document.getElementById(`step-${currentStep}-indicator`);
+            if (indicator) {
+                indicator.classList.remove('border-gray-400');
+                indicator.classList.add('bg-blue-500', 'border-blue-500');
+                indicator.innerHTML = '<div class="w-2 h-2 bg-white rounded-full m-0.5"></div>';
+            }
+            
+            // Update progress bar
+            const progress = ((currentStep + 1) / totalSteps) * 100;
+            const progressBar = document.getElementById('progressBar');
+            const progressText = document.getElementById('progressText');
+            
+            if (progressBar) progressBar.style.width = `${progress}%`;
+            if (progressText) progressText.textContent = `Step ${currentStep + 1} of ${totalSteps}`;
+            
+            currentStep++;
+        } else {
+            clearInterval(progressInterval);
+        }
+    }, 800); // Update every 800ms
+    
+    // Store interval for cleanup
+    overlay.progressInterval = progressInterval;
 }
 
 function showToast(message, type = 'success') {

@@ -259,9 +259,9 @@ class CleanSimilaritySearchEngine:
     def _rescore_results(self, 
                         query_features: np.ndarray,
                         results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Enhanced result scoring."""
+        """Enhanced multi-factor result scoring."""
         
-        query_features_np = np.array(query_features)
+        query_features_np = np.array(query_features, dtype=np.float32)
         enhanced_results = []
         
         for result in results:
@@ -272,17 +272,20 @@ class CleanSimilaritySearchEngine:
             
             # Compute enhanced similarity
             try:
-                result_features_np = np.array(result_features)
+                result_features_np = np.array(result_features, dtype=np.float32)
                 
-                # Cosine similarity
+                # PURE VISUAL SIMILARITY - NOTHING ELSE
                 cosine_sim = np.dot(query_features_np, result_features_np) / (
                     np.linalg.norm(query_features_np) * np.linalg.norm(result_features_np) + 1e-8
                 )
                 
-                # Enhanced score (can add more sophisticated scoring here)
+                # That's it - just pure similarity
                 enhanced_score = cosine_sim
                 
                 result['enhanced_score'] = float(enhanced_score)
+                result['component_scores'] = {
+                    'similarity': float(cosine_sim)
+                }
                 enhanced_results.append(result)
                 
             except Exception as e:
@@ -292,6 +295,8 @@ class CleanSimilaritySearchEngine:
         # Sort by enhanced score
         enhanced_results.sort(key=lambda x: x.get('enhanced_score', x['score']), reverse=True)
         return enhanced_results
+    
+    # Removed quality and category scoring - just pure similarity now
 
     def get_stats(self) -> Dict[str, Any]:
         """Get search engine statistics."""

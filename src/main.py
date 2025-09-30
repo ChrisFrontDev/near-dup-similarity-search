@@ -8,12 +8,21 @@ import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import shutil
+import os
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
+
+# For image metadata extraction
+try:
+    from PIL import Image
+    PILLOW_AVAILABLE = True
+except ImportError:
+    PILLOW_AVAILABLE = False
+    logger.warning("Pillow not available. Image metadata extraction disabled.")
 
 from similarity_search import CleanSimilaritySearchEngine, SearchConfig
 from index_manager import IndexManager
@@ -55,6 +64,41 @@ upload_dir.mkdir(exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
 app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+def extract_image_metadata(file_path: Path) -> Dict[str, Any]:
+    """Extract metadata from image file for quality scoring."""
+    metadata = {}
+    
+    try:
+        # Get file size
+        metadata['file_size'] = os.path.getsize(file_path)
+        
+        # Get file format from extension
+        metadata['format'] = file_path.suffix.lower().replace('.', '')
+        
+        # Get image dimensions if Pillow is available
+        if PILLOW_AVAILABLE:
+            try:
+                with Image.open(file_path) as img:
+                    metadata['width'] = img.width
+                    metadata['height'] = img.height
+                    
+                    # Get additional image metadata
+                    if hasattr(img, 'format'):
+                        metadata['format'] = img.format.lower()
+                    
+                    # Calculate aspect ratio
+                    if img.width and img.height:
+                        metadata['aspect_ratio'] = round(img.width / img.height, 2)
+                    
+            except Exception as e:
+                logger.warning(f"Could not extract image dimensions: {e}")
+    
+    except Exception as e:
+        logger.warning(f"Could not extract file metadata: {e}")
+    
+    return metadata
 
 
 @app.on_event("startup")
@@ -147,10 +191,20 @@ async def upload_image(
         file.file.close()
 
     try:
+        # Extract image metadata for quality scoring
+        image_metadata = extract_image_metadata(temp_path)
+        
+        # Combine with upload metadata
+        metadata = {
+            "uploaded": True, 
+            "filename": file.filename,
+            **image_metadata  # Add width, height, file_size, format, aspect_ratio
+        }
+        
         # Add image using LSH
         image_id = search_engine.add_image(
             image_path=temp_path,
-            metadata={"uploaded": True, "filename": file.filename},
+            metadata=metadata,
             check_for_duplicates=check_for_duplicates,
             similarity_threshold=similarity_threshold
         )
@@ -206,6 +260,10 @@ async def search_similar_images(
         file.file.close()
 
     try:
+        # Extract query image metadata for enhanced scoring
+        query_metadata = extract_image_metadata(temp_path)
+        logger.info(f"Query image metadata: {query_metadata}")
+        
         # ALWAYS use LSH search
         results = search_engine.search_similar(
             query_image_path=temp_path,
