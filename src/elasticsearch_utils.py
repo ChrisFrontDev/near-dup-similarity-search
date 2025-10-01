@@ -4,7 +4,7 @@ import json
 import logging
 from typing import List, Dict, Any, Optional, Tuple
 from elasticsearch import Elasticsearch
-from elasticsearch.helpers import bulk
+from elasticsearch.helpers import streaming_bulk
 import numpy as np
 
 from .config import settings
@@ -206,17 +206,19 @@ class ElasticsearchVectorStore:
     
     def add_batch_features(self, 
                           image_data: List[Tuple[str, np.ndarray, Dict[str, Any]]]) -> List[str]:
-        """Add multiple image features in batch.
+        """Add multiple image features in batch with real document IDs.
         
         Args:
             image_data: List of (image_path, features, metadata) tuples
             
         Returns:
-            List of document IDs
+            List of document IDs (real Elasticsearch IDs or None for failures)
         """
         import os
         from datetime import datetime
+        from elasticsearch.helpers import streaming_bulk
         
+        # Prepare bulk actions
         actions = []
         for image_path, features, metadata in image_data:
             doc = {
@@ -231,60 +233,43 @@ class ElasticsearchVectorStore:
             }
             actions.append(doc)
         
-        # Execute optimized bulk operation with better error handling
-        success_count = 0
-        failed_actions = []
+        # Execute bulk operation with streaming_bulk to get real document IDs
         doc_ids = []
+        success_count = 0
+        failed_count = 0
         
         try:
-            # Use bulk with optimized parameters for high throughput
-            # Note: bulk() returns (success_count, failed_items) or success_count
-            bulk_response = bulk(
-                self.es, 
-                actions, 
-                index=self.index_name,
-                chunk_size=1000,  # Larger chunk size for better throughput
-                request_timeout=120,  # Longer timeout for large batches
+            # streaming_bulk returns (success, info) for each document
+            for success, info in streaming_bulk(
+                self.es,
+                actions,
+                chunk_size=1000,  # Process 1000 docs at a time
                 max_retries=3,
-                refresh='false'  # Don't wait for refresh - much faster
-            )
-            
-            # Handle response correctly
-            if isinstance(bulk_response, tuple):
-                success_count, failed_items = bulk_response
-                failed_actions.extend(failed_items if failed_items else [])
-            elif isinstance(bulk_response, int):
-                success_count = bulk_response
-            else:
-                # Handle list of responses
-                for result in bulk_response:
-                    if isinstance(result, tuple):
-                        success, info = result
-                        if success:
-                            success_count += 1
-                        else:
-                            failed_actions.append(info)
-            
-            # Retrieve actual document IDs from indexed documents
-            # Since bulk() doesn't return IDs directly, we query for recently added documents
-            # For better performance, we accept that IDs may not be immediately available
-            logger.info(f"Bulk indexed {success_count} documents, {len(failed_actions)} failed")
-            
-            # Return placeholder IDs with warning - for true IDs, use add_image_features
-            # In production, consider using the bulk helper with stats=True for ID tracking
-            for i in range(len(image_data)):
-                if i < success_count:
-                    # Successful inserts get a placeholder ID
-                    doc_ids.append(f"bulk_success_{i}")
+                request_timeout=120,
+                raise_on_error=False,  # Don't stop on individual failures
+                raise_on_exception=False
+            ):
+                if success:
+                    # Extract the real Elasticsearch document ID
+                    doc_id = info['index']['_id']
+                    doc_ids.append(doc_id)
+                    success_count += 1
                 else:
-                    # Failed inserts get None
+                    # Document failed to index
                     doc_ids.append(None)
-                    
+                    failed_count += 1
+                    # Log the error details
+                    error_info = info.get('index', {})
+                    error_msg = error_info.get('error', 'Unknown error')
+                    logger.warning(f"Failed to index document: {error_msg}")
+            
+            logger.info(f"Bulk indexed {success_count} documents successfully, {failed_count} failed")
+            
         except Exception as bulk_error:
             logger.error(f"Bulk operation failed: {bulk_error}")
-            failed_actions.append({"error": str(bulk_error)})
-            # Return None for all on complete failure
-            doc_ids = [None] * len(image_data)
+            # Return None for any documents not yet processed
+            while len(doc_ids) < len(image_data):
+                doc_ids.append(None)
         
         return doc_ids
     
