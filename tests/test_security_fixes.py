@@ -167,17 +167,14 @@ def test_imports():
         from src.main import app, search_engine, index_manager
         print_test("FastAPI app imports successfully", "pass")
         
-        from src.similarity_search import CleanSimilaritySearchEngine
-        print_test("CleanSimilaritySearchEngine imports successfully", "pass")
+        from src.similarity_search import SimilaritySearchEngine
+        print_test("SimilaritySearchEngine imports successfully", "pass")
         
         from src.elasticsearch_utils import ElasticsearchVectorStore
         print_test("ElasticsearchVectorStore imports successfully", "pass")
         
         from src.model_factory import ConfigurableFeatureExtractor
         print_test("ConfigurableFeatureExtractor imports successfully", "pass")
-        
-        from src.lsh_duplicate_detector import LSHDuplicateDetector
-        print_test("LSHDuplicateDetector imports successfully", "pass")
         
         print(f"\n{Colors.BOLD}All imports successful{Colors.END}")
         return True

@@ -210,27 +210,17 @@ function initializeAdvancedSearchOptions() {
         });
     }
     
-    // LSH is always enabled in CLEAN backend - no controls needed
+    // ES HNSW is always enabled - no controls needed
 }
 
 function initializeLSHControls() {
-    // LSH is always enabled in CLEAN backend - no controls needed
-    // Just show the status that LSH is always active
-    const lshStatus = document.getElementById('lshStatus');
-    const lshStatusText = document.getElementById('lshStatusText');
-    
-    if (lshStatus && lshStatusText) {
-        lshStatus.classList.remove('hidden');
-        lshStatusText.innerHTML = `
-            <span class="text-green-600">
-                <i class="fas fa-check-circle mr-1"></i>
-                LSH always enabled - Maximum performance guaranteed
-            </span>
-        `;
-    }
+    // ES HNSW is always enabled - no controls needed
+    // Function kept for backwards compatibility but does nothing
 }
 
 async function checkLSHAvailability() {
+    // ES HNSW is always enabled - no need to check
+    // Function kept for backwards compatibility but does nothing
     const lshStatus = document.getElementById('lshStatus');
     const lshStatusText = document.getElementById('lshStatusText');
     
@@ -246,7 +236,7 @@ async function checkLSHAvailability() {
                 lshStatusText.innerHTML = `
                     <span class="text-green-600">
                         <i class="fas fa-check-circle mr-1"></i>
-                        LSH always enabled • ${datasetSize.toLocaleString()} images • Maximum performance
+                        ES HNSW enabled • ${datasetSize.toLocaleString()} images • Maximum performance
                     </span>
                 `;
             }
@@ -257,7 +247,7 @@ async function checkLSHAvailability() {
             lshStatusText.innerHTML = `
                 <span class="text-green-600">
                     <i class="fas fa-check-circle mr-1"></i>
-                    LSH always enabled - Maximum performance
+                    ES HNSW enabled - Maximum performance
                 </span>
             `;
         }
@@ -279,7 +269,7 @@ async function performSearch() {
     const enableCategoryBoost = document.getElementById('enableCategoryBoost')?.checked !== false;
     const enableReranking = document.getElementById('enableReranking')?.checked !== false;
     
-    // LSH is ALWAYS enabled in CLEAN backend - no need for controls
+    // ES HNSW is always enabled - no configuration needed
     
     if (!queryImage) {
         showToast('Please select a query image', 'warning');
@@ -306,8 +296,7 @@ async function performSearch() {
     
     showProgressiveLoading('Searching for similar images...', [
         'Extracting image features...',
-        'Finding LSH candidates...',
-        'Refining with Elasticsearch...',
+        'Searching with ES HNSW...',
         'Ranking results...'
     ]);
     
@@ -341,7 +330,7 @@ async function performSearch() {
         formData.append('enable_category_boost', enableCategoryBoost);
         formData.append('enable_reranking', enableReranking);
         
-        // Note: LSH is ALWAYS enabled in the CLEAN backend - no need to send parameter
+        // Note: ES HNSW is always used - no additional parameters needed
         
         const response = await fetch('/search', {
             method: 'POST',
@@ -426,13 +415,9 @@ function updateSearchMetadata(data) {
         let methodClass = '';
         
         switch (method) {
-            case 'lsh_hybrid':
-                methodText = 'LSH + Elasticsearch';
+            case 'es_hnsw':
+                methodText = 'ES HNSW';
                 methodClass = 'text-green-600';
-                break;
-            case 'elasticsearch_fallback':
-                methodText = 'ES (LSH fallback)';
-                methodClass = 'text-yellow-600';
                 break;
             case 'standard_elasticsearch':
             case 'es_standard':
@@ -448,21 +433,13 @@ function updateSearchMetadata(data) {
     // Update performance status
     if (performanceStatus) {
         const optimized = data.performance_optimized || false;
-        const lshEnabled = data.lsh_enabled || false;
-        const lshAvailable = data.lsh_available || false;
         
         let statusText = '';
         let statusClass = '';
         
-        if (optimized && data.search_method && data.search_method.includes('lsh')) {
+        if (optimized && data.search_method === 'es_hnsw') {
             statusText = 'Optimized';
             statusClass = 'text-green-600';
-        } else if (lshAvailable && !lshEnabled) {
-            statusText = 'Can optimize';
-            statusClass = 'text-orange-600';
-        } else if (!lshAvailable && data.dataset_size > 100000) {
-            statusText = 'Needs LSH';
-            statusClass = 'text-red-600';
         } else {
             statusText = 'Standard';
             statusClass = 'text-blue-600';
@@ -490,11 +467,9 @@ function updateSearchMetadata(data) {
         // Add performance hint based on dataset size and method
         if (data.dataset_size && typeof data.dataset_size === 'number') {
             if (data.dataset_size >= 1000000 && data.search_method === 'standard_elasticsearch') {
-                details.push('💡 Tip: Enable LSH search for better performance on large datasets');
-            } else if (data.dataset_size >= 100000 && !data.lsh_available) {
-                details.push('💡 Tip: Install datasketch library for LSH optimization');
-            } else if (data.search_method === 'lsh_hybrid') {
-                details.push('🚀 Using optimized LSH search for maximum performance');
+                // No tips needed - ES HNSW is always optimized
+            } else if (data.search_method === 'es_hnsw') {
+                details.push('🚀 Using ES native HNSW for maximum performance');
             }
         }
         
@@ -608,7 +583,7 @@ function showResultDetails(result) {
                     </div>
                     <div>
                         <span class="text-gray-600">Search Method:</span>
-                        <span class="font-medium ml-1">LSH + Elasticsearch</span>
+                        <span class="font-medium ml-1">ES HNSW</span>
                     </div>
                     <div>
                         <span class="text-gray-600">Algorithm:</span>

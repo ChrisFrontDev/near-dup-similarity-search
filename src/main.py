@@ -1,6 +1,6 @@
 """
-CLEAN FastAPI application - ALWAYS USES LSH
-Simplified, high-performance API with LSH-only approach.
+FastAPI application for image similarity search.
+High-performance API using Elasticsearch native HNSW.
 """
 
 import logging
@@ -314,7 +314,6 @@ async def health_status():
     health_status = {
         "status": "healthy",
         "engine_type": "ES_HNSW", 
-        "uses_lsh": False,
         "uses_hnsw": True,
         "performance_level": "MAXIMUM",
         "timestamp": time.time()
@@ -388,7 +387,7 @@ async def upload_image(
     check_for_duplicates: bool = Form(True),
     similarity_threshold: float = Form(0.85)
 ):
-    """Upload image with LSH duplicate detection."""
+    """Upload image with duplicate detection."""
     
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
@@ -417,7 +416,7 @@ async def upload_image(
             **image_metadata  # Add width, height, file_size, format, aspect_ratio
         }
         
-        # Add image using LSH
+        # Add image to index
         image_id = search_engine.add_image(
             image_path=temp_path,
             metadata=metadata,
@@ -479,7 +478,7 @@ async def search_similar_images(
         query_metadata = extract_image_metadata(temp_path)
         logger.info(f"Query image metadata: {query_metadata}")
         
-        # ALWAYS use LSH search
+        # Search using ES HNSW
         results = search_engine.search_similar(
             query_image_path=temp_path,
             k=k,
@@ -526,8 +525,7 @@ async def search_similar_images(
             "search_method": "es_hnsw",
             "dataset_size": dataset_size,
             "performance_optimized": True,
-            "engine_type": "ES_HNSW",
-            "uses_lsh": False
+            "engine_type": "ES_HNSW"
         }
 
     except Exception as e:
@@ -550,7 +548,7 @@ async def find_duplicates(
         raise HTTPException(status_code=500, detail="Search engine not initialized")
     
     try:
-        # ALWAYS use LSH for duplicates
+        # Find duplicates using ES HNSW
         duplicates = search_engine.find_all_duplicates(
             threshold=threshold,
             batch_size=batch_size,
@@ -742,15 +740,14 @@ async def list_indexes():
                 **index,
                 "model_configs": model_configs,
                 "model_details": model_details,
-                "engine_type": "CLEAN_LSH_ONLY"
+                "engine_type": "ES_HNSW"
             }
             clean_indexes.append(clean_index)
         
         return {
             "indexes": clean_indexes,
             "engine_type": "ES_HNSW",
-            "uses_hnsw": True,
-            "uses_lsh": False
+            "uses_hnsw": True
         }
         
     except Exception as e:
@@ -776,7 +773,7 @@ async def switch_index(index_name: str = Form(...)):
     try:
         logger.info(f"🔄 Reinitializing search engine for new index: {index_name}")
         
-        # Clear old search engine's cache (simple - no LSH!)
+        # Clear old search engine's cache
         if search_engine is not None:
             logger.info("🧹 Clearing old search engine cache...")
             try:

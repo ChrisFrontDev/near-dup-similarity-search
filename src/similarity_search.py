@@ -371,7 +371,6 @@ class SimilaritySearchEngine:
             'dataset_size': total_docs,
             'feature_extractor': type(self.feature_extractor).__name__,
             'vector_store_index': self.vector_store.index_name,
-            'uses_lsh': False,
             'uses_hnsw': True,
             'performance_level': 'MAXIMUM (Native HNSW)',
             'config': {
