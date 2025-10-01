@@ -29,12 +29,10 @@ class SearchConfig:
     """CLEAN configuration - LSH always enabled, no complex conditionals."""
     
     # Model settings
-    use_configurable_models: bool = True
     model_configs: List[str] = field(default_factory=list)
     feature_fusion: str = "weighted_concat"
     
     # Search settings
-    similarity_metric: str = "weighted"
     enable_category_boost: bool = True
     enable_reranking: bool = True
     min_quality_score: float = 0.1
@@ -181,9 +179,6 @@ class CleanSimilaritySearchEngine:
                       k: int = 10,
                       min_score: float = 0.7,
                       category_filter: Optional[str] = None,
-                      similarity_metric: Optional[str] = None,
-                      min_quality_score: Optional[float] = None,
-                      enable_category_boost: Optional[bool] = None,
                       enable_reranking: Optional[bool] = None) -> List[Dict[str, Any]]:
         """
         CLEAN similarity search - ALWAYS uses LSH.

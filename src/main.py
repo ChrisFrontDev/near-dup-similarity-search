@@ -169,9 +169,7 @@ async def startup_event():
         
         # Create CLEAN search config (LSH-ONLY) with explicit models
         config = SearchConfig(
-            use_configurable_models=True,
             model_configs=model_configs,  # EXPLICIT MODELS - NO GUESSING!
-            similarity_metric='weighted',
             enable_category_boost=True,
             enable_reranking=True,
             lsh_threshold=0.75,
@@ -350,9 +348,6 @@ async def search_similar_images(
     k: int = Form(10, description="Number of results to return"),
     min_score: float = Form(0.7, description="Minimum similarity score"),
     category_filter: Optional[str] = Form(None, description="Filter by category"),
-    similarity_metric: Optional[str] = Form("weighted", description="Similarity algorithm"),
-    min_quality_score: Optional[float] = Form(0.1, description="Minimum quality threshold"),
-    enable_category_boost: Optional[bool] = Form(True, description="Enable category boosting"),
     enable_reranking: Optional[bool] = Form(True, description="Enable smart re-ranking")
 ):
     """CLEAN similarity search - ALWAYS uses LSH."""
@@ -382,9 +377,6 @@ async def search_similar_images(
             k=k,
             min_score=min_score,
             category_filter=category_filter,
-            similarity_metric=similarity_metric,
-            min_quality_score=min_quality_score,
-            enable_category_boost=enable_category_boost,
             enable_reranking=enable_reranking
         )
         
@@ -426,7 +418,7 @@ async def search_similar_images(
             "results": results,
             "search_type": search_type,
             "features_used": features_used,
-            "similarity_metric": similarity_metric,
+            "similarity_metric": "cosine",  # Always cosine similarity
             "k_limit": k,
             "min_score": min_score,
             # CLEAN response - always LSH

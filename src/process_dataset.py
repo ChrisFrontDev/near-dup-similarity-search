@@ -271,9 +271,7 @@ def main():
         return
     
     config = SearchConfig(
-        use_configurable_models=True,  # Use new model factory
         model_configs=model_configs,   # Use correct models from index config
-        similarity_metric="weighted",
         enable_category_boost=True,
         enable_reranking=True
     )
