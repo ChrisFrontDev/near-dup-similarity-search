@@ -137,7 +137,7 @@ class ElasticsearchVectorStore:
                 "settings": {
                     "number_of_shards": 1,
                     "number_of_replicas": 0,
-                    "refresh_interval": "10s",  # Faster refresh for real-time performance
+                    "refresh_interval": "30s",  # Slower refresh for better bulk performance
                     "index.merge.policy.max_merged_segment": "5gb",
                     "index.translog.flush_threshold_size": "1gb",
                     "index.codec": "best_compression",  # Better compression for vectors
@@ -233,24 +233,32 @@ class ElasticsearchVectorStore:
         failed_actions = []
         
         try:
-            # Use bulk with high-performance parameters
-            for success, info in bulk(
+            # Use bulk with optimized parameters for high throughput
+            bulk_response = bulk(
                 self.es, 
                 actions, 
                 index=self.index_name,
-                chunk_size=750,  # Larger chunks for better throughput
-                request_timeout=90,  # Longer timeout for large batches
+                chunk_size=1000,  # Larger chunk size for better throughput
+                request_timeout=120,  # Longer timeout for large batches
                 max_retries=3,
-                initial_backoff=2,
-                max_backoff=300,  # Shorter max backoff
-                refresh='wait_for',  # More efficient than refresh=True
-                raise_on_error=False,  # Don't fail entire batch on single doc error
-                raise_on_exception=False
-            ):
-                if success:
-                    success_count += 1
-                else:
-                    failed_actions.append(info)
+                refresh='false'  # Don't wait for refresh - much faster
+            )
+            
+            # Handle response correctly
+            if isinstance(bulk_response, tuple):
+                success_count, failed_items = bulk_response
+                failed_actions.extend(failed_items if failed_items else [])
+            elif isinstance(bulk_response, int):
+                success_count = bulk_response
+            else:
+                # Handle list of responses
+                for result in bulk_response:
+                    if isinstance(result, tuple):
+                        success, info = result
+                        if success:
+                            success_count += 1
+                        else:
+                            failed_actions.append(info)
                     
         except Exception as bulk_error:
             logger.error(f"Bulk operation failed: {bulk_error}")
@@ -260,6 +268,14 @@ class ElasticsearchVectorStore:
         
         # Return the IDs (this is a simplified approach)
         return [f"bulk_{i}" for i in range(len(image_data))]
+    
+    def force_refresh(self):
+        """Force refresh the index to make documents searchable immediately."""
+        try:
+            self.es.indices.refresh(index=self.index_name)
+            logger.info(f"Refreshed index: {self.index_name}")
+        except Exception as e:
+            logger.error(f"Error refreshing index: {e}")
     
     def search_similar(self, 
                       query_features: np.ndarray, 

@@ -171,7 +171,7 @@ async def get_homepage():
 
 @app.get("/health")
 async def health_check():
-    """Comprehensive health check endpoint."""
+    """Comprehensive health check endpoint with performance metrics."""
     health_status = {
         "status": "healthy",
         "engine_type": "CLEAN_LSH_ONLY", 
@@ -228,6 +228,17 @@ async def health_check():
     except Exception as e:
         health_status["status"] = "unhealthy"
         health_status["models"] = f"error: {str(e)}"
+    
+    # Get performance metrics (memory, disk, etc.)
+    try:
+        if hasattr(search_engine, 'vector_store') and search_engine.vector_store:
+            performance_metrics = search_engine.vector_store.get_performance_metrics()
+            if "error" not in performance_metrics:
+                health_status["performance_metrics"] = performance_metrics
+            else:
+                logger.warning(f"Could not get performance metrics: {performance_metrics.get('error')}")
+    except Exception as e:
+        logger.warning(f"Error getting performance metrics: {e}")
     
     return health_status
 
