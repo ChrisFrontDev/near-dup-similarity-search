@@ -32,11 +32,6 @@ class SearchConfig:
     model_configs: List[str] = field(default_factory=list)
     feature_fusion: str = "weighted_concat"
     
-    # Search settings
-    enable_category_boost: bool = True
-    enable_reranking: bool = True
-    min_quality_score: float = 0.1
-    
     # LSH settings (ALWAYS ENABLED)
     lsh_threshold: float = 0.75       # LSH candidate selection threshold
     lsh_max_candidates: int = 1000    # Max LSH candidates
@@ -265,7 +260,7 @@ class CleanSimilaritySearchEngine:
     def _rescore_results(self, 
                         query_features: np.ndarray,
                         results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Multi-factor result scoring with category boost and quality filtering."""
+        """Re-score results using pure cosine similarity."""
         
         query_features_np = np.array(query_features, dtype=np.float32)
         scored_results = []

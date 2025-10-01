@@ -170,8 +170,6 @@ async def startup_event():
         # Create CLEAN search config (LSH-ONLY) with explicit models
         config = SearchConfig(
             model_configs=model_configs,  # EXPLICIT MODELS - NO GUESSING!
-            enable_category_boost=True,
-            enable_reranking=True,
             lsh_threshold=0.75,
             lsh_max_candidates=1000,
             lsh_refinement_limit=500,

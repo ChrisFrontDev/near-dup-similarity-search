@@ -271,9 +271,7 @@ def main():
         return
     
     config = SearchConfig(
-        model_configs=model_configs,   # Use correct models from index config
-        enable_category_boost=True,
-        enable_reranking=True
+        model_configs=model_configs   # Use correct models from index config
     )
     
     clean_engine = CleanSimilaritySearchEngine(
