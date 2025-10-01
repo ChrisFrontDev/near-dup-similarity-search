@@ -46,14 +46,24 @@ class CleanSimilaritySearchEngine:
     """
     
     def __init__(self,
+                 es_index: str,  # Required! Must come from IndexManager
                  search_config: SearchConfig = None,
                  device: str = settings.device,
                  es_host: str = settings.elasticsearch_host,
                  es_port: int = settings.elasticsearch_port,
                  es_username: Optional[str] = settings.elasticsearch_username,
-                 es_password: Optional[str] = settings.elasticsearch_password,
-                 es_index: str = settings.elasticsearch_index):
-        """Initialize CLEAN search engine - ALWAYS with LSH."""
+                 es_password: Optional[str] = settings.elasticsearch_password):
+        """Initialize CLEAN search engine - ALWAYS with LSH.
+        
+        Args:
+            es_index: Elasticsearch index name (must be explicitly provided from IndexManager)
+            search_config: Search configuration
+            device: Device to run models on
+            es_host: Elasticsearch host
+            es_port: Elasticsearch port
+            es_username: Elasticsearch username (optional)
+            es_password: Elasticsearch password (optional)
+        """
         
         self.config = search_config or SearchConfig()
         logger.info("🚀 Initializing CLEAN Search Engine (LSH-ONLY)")
@@ -72,14 +82,13 @@ class CleanSimilaritySearchEngine:
             )
         
         # Initialize Elasticsearch
-        es_config = {
-            "host": es_host,
-            "port": es_port, 
-            "username": es_username,
-            "password": es_password,
-            "index_name": es_index
-        }
-        self.vector_store = ElasticsearchVectorStore(**es_config)
+        self.vector_store = ElasticsearchVectorStore(
+            index_name=es_index,
+            host=es_host,
+            port=es_port,
+            username=es_username,
+            password=es_password
+        )
         
         # Create index - NO SILENT FALLBACKS!
         if not hasattr(self.feature_extractor, 'get_feature_dimension'):

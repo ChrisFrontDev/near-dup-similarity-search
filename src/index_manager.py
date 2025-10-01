@@ -29,18 +29,35 @@ class IndexManager:
         self.username = username or settings.elasticsearch_username
         self.password = password or settings.elasticsearch_password
         
-        # Create a base vector store for management operations
-        self.base_store = ElasticsearchVectorStore(
-            host=self.host,
-            port=self.port, 
-            username=self.username,
-            password=self.password,
-            index_name="dummy"  # We'll override this
-        )
+        # Create Elasticsearch client for cluster-wide management operations
+        self.es = self._create_es_client()
         
         self.current_index = None
         self.config_file = Path("config/index_config.json")
         self.load_config()
+    
+    def _create_es_client(self):
+        """Create and return Elasticsearch client."""
+        from elasticsearch import Elasticsearch
+        
+        # Build connection URL
+        if self.username and self.password:
+            es_url = f"http://{self.username}:{self.password}@{self.host}:{self.port}"
+        else:
+            es_url = f"http://{self.host}:{self.port}"
+        
+        es = Elasticsearch(
+            [es_url],
+            verify_certs=False,
+            ssl_show_warn=False,
+            maxsize=50,
+            max_retries=3,
+            retry_on_timeout=True,
+            timeout=45
+        )
+        
+        logger.info(f"Connected to Elasticsearch at {self.host}:{self.port}")
+        return es
     
     def load_config(self):
         """Load index configuration from file."""
@@ -74,7 +91,7 @@ class IndexManager:
         """
         try:
             # Get all indexes matching pattern
-            indexes_response = self.base_store.es.cat.indices(
+            indexes_response = self.es.cat.indices(
                 index=pattern, 
                 format="json",
                 h="index,docs.count,store.size,health,status"
@@ -95,12 +112,12 @@ class IndexManager:
                 
                 try:
                     # Get mapping info to determine feature dimension
-                    mapping = self.base_store.es.indices.get_mapping(index=index_name)
+                    mapping = self.es.indices.get_mapping(index=index_name)
                     features_mapping = mapping[index_name]['mappings']['properties'].get('features', {})
                     feature_dim = features_mapping.get('dims', 'unknown')
                     
                     # Get index settings
-                    settings_response = self.base_store.es.indices.get_settings(index=index_name)
+                    settings_response = self.es.indices.get_settings(index=index_name)
                     creation_date = settings_response[index_name]['settings']['index'].get('creation_date')
                     
                     detailed_info = {
@@ -149,7 +166,7 @@ class IndexManager:
         """
         try:
             # Check if index exists
-            if not self.base_store.es.indices.exists(index=index_name):
+            if not self.es.indices.exists(index=index_name):
                 logger.error(f"Index {index_name} does not exist")
                 return False
             
@@ -185,11 +202,11 @@ class IndexManager:
         try:
             # Create vector store with new index name
             new_store = ElasticsearchVectorStore(
+                index_name=index_name,
                 host=self.host,
                 port=self.port,
                 username=self.username,
-                password=self.password,
-                index_name=index_name
+                password=self.password
             )
             
             # Create the index
@@ -232,11 +249,11 @@ class IndexManager:
             return None
         
         return ElasticsearchVectorStore(
+            index_name=self.current_index,
             host=self.host,
             port=self.port,
             username=self.username,
-            password=self.password,
-            index_name=self.current_index
+            password=self.password
         )
     
     def delete_index(self, index_name: str, confirm: bool = False) -> bool:
@@ -255,11 +272,11 @@ class IndexManager:
             return False
         
         try:
-            if not self.base_store.es.indices.exists(index=index_name):
+            if not self.es.indices.exists(index=index_name):
                 logger.error(f"Index {index_name} does not exist")
                 return False
             
-            self.base_store.es.indices.delete(index=index_name)
+            self.es.indices.delete(index=index_name)
             
             # If we deleted the current index, clear it
             if self.current_index == index_name:
@@ -289,11 +306,11 @@ class IndexManager:
         
         try:
             temp_store = ElasticsearchVectorStore(
+                index_name=target_index,
                 host=self.host,
                 port=self.port,
                 username=self.username,
-                password=self.password,
-                index_name=target_index
+                password=self.password
             )
             
             info = temp_store.get_index_info()
@@ -322,8 +339,8 @@ class IndexManager:
         """
         try:
             # Get source mapping and settings
-            mapping = self.base_store.es.indices.get_mapping(index=source_index)
-            settings = self.base_store.es.indices.get_settings(index=source_index)
+            mapping = self.es.indices.get_mapping(index=source_index)
+            settings = self.es.indices.get_settings(index=source_index)
             
             # Extract feature dimension
             features_mapping = mapping[source_index]['mappings']['properties'].get('features', {})
@@ -344,15 +361,19 @@ class IndexManager:
                 
                 # Use scroll to copy all documents
                 source_store = ElasticsearchVectorStore(
-                    host=self.host, port=self.port,
-                    username=self.username, password=self.password,
-                    index_name=source_index
+                    index_name=source_index,
+                    host=self.host,
+                    port=self.port,
+                    username=self.username,
+                    password=self.password
                 )
                 
                 target_store = ElasticsearchVectorStore(
-                    host=self.host, port=self.port,
-                    username=self.username, password=self.password,
-                    index_name=target_index
+                    index_name=target_index,
+                    host=self.host,
+                    port=self.port,
+                    username=self.username,
+                    password=self.password
                 )
                 
                 # Scroll through all documents

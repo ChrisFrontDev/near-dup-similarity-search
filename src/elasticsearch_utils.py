@@ -16,25 +16,25 @@ class ElasticsearchVectorStore:
     """Elasticsearch wrapper for storing and searching image feature vectors."""
     
     def __init__(self, 
+                 index_name: str,  # Required! No defaults
                  host: str = None,
                  port: int = None,
                  username: str = None,
-                 password: str = None,
-                 index_name: str = None):
+                 password: str = None):
         """Initialize Elasticsearch connection.
         
         Args:
-            host: Elasticsearch host
-            port: Elasticsearch port
-            username: Authentication username
-            password: Authentication password
-            index_name: Index name for storing vectors
+            index_name: Index name for storing vectors (required, must be explicit)
+            host: Elasticsearch host (default: localhost)
+            port: Elasticsearch port (default: 9200)
+            username: Authentication username (optional)
+            password: Authentication password (optional)
         """
         self.host = host or settings.elasticsearch_host
         self.port = port or settings.elasticsearch_port
         self.username = username or settings.elasticsearch_username
         self.password = password or settings.elasticsearch_password
-        self.index_name = index_name or settings.elasticsearch_index
+        self.index_name = index_name
         
         # Build connection URL
         if self.username and self.password:

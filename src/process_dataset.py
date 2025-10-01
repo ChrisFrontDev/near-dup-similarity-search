@@ -275,9 +275,9 @@ def main():
     )
     
     clean_engine = CleanSimilaritySearchEngine(
+        es_index=target_index,  # Required first parameter
         search_config=config,
-        device=settings.device,
-        es_index=target_index
+        device=settings.device
     )
     
     # Collect all image paths

@@ -258,7 +258,7 @@ async def startup_event():
         
         # Check Elasticsearch connection and index existence
         try:
-            index_exists = index_manager.base_store.es.indices.exists(index=current_index)
+            index_exists = index_manager.es.indices.exists(index=current_index)
         except Exception as es_error:
             error_msg = f"❌ CRITICAL: Cannot connect to Elasticsearch: {es_error}"
             logger.error(error_msg)
@@ -287,9 +287,9 @@ async def startup_event():
         
         # Initialize CLEAN search engine (ALWAYS LSH)
         search_engine = CleanSimilaritySearchEngine(
+            es_index=current_index,  # Required first parameter
             search_config=config,
-            device=settings.device,
-            es_index=current_index
+            device=settings.device
         )
         
         logger.info("🎉 CLEAN Search Engine initialized successfully (LSH-ONLY)")
