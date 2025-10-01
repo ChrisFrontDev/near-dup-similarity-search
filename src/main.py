@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from .similarity_search import CleanSimilaritySearchEngine, SearchConfig
+from .similarity_search import SimilaritySearchEngine, SearchConfig
 from .index_manager import IndexManager
 from .model_factory import AVAILABLE_MODELS, _mapping_manager
 from .config import settings
@@ -38,9 +38,9 @@ except ImportError:
 
 # Initialize FastAPI
 app = FastAPI(
-    title="CLEAN Near-Duplicate Search (LSH-ONLY)",
-    description="High-performance similarity search that ALWAYS uses LSH optimization",
-    version="2.0.0"
+    title="Near-Duplicate Image Search",
+    description="High-performance image similarity search using Elasticsearch native HNSW",
+    version="3.0.0"
 )
 
 # CORS middleware
@@ -53,7 +53,7 @@ app.add_middleware(
 )
 
 # Global variables
-search_engine: Optional[CleanSimilaritySearchEngine] = None
+search_engine: Optional[SimilaritySearchEngine] = None
 index_manager: Optional[IndexManager] = None
 
 # Create upload directory
@@ -215,7 +215,7 @@ async def startup_event():
     """Initialize the CLEAN search engine on startup."""
     global search_engine, index_manager
     
-    logger.info("🚀 Initializing CLEAN Search Engine (LSH-ONLY)")
+    logger.info("🚀 Initializing Search Engine")
     
     try:
         # Initialize index manager
@@ -276,23 +276,20 @@ async def startup_event():
         
         logger.info(f"✅ Index '{current_index}' exists and is ready")
         
-        # Create CLEAN search config (LSH-ONLY) with explicit models
+        # Create search config with explicit models
         config = SearchConfig(
-            model_configs=model_configs,  # EXPLICIT MODELS - NO GUESSING!
-            lsh_threshold=0.75,
-            lsh_max_candidates=1000,
-            lsh_refinement_limit=500,
+            model_configs=model_configs,
             cache_results=True
         )
         
-        # Initialize CLEAN search engine (ALWAYS LSH)
-        search_engine = CleanSimilaritySearchEngine(
-            es_index=current_index,  # Required first parameter
+        # Initialize search engine
+        search_engine = SimilaritySearchEngine(
+            es_index=current_index,
             search_config=config,
             device=settings.device
         )
         
-        logger.info("🎉 CLEAN Search Engine initialized successfully (LSH-ONLY)")
+        logger.info("🎉 Search Engine initialized successfully")
         
     except Exception as e:
         logger.error(f"Failed to initialize CLEAN search engine: {e}")
@@ -316,9 +313,9 @@ async def health_status():
     """Comprehensive health check endpoint with performance metrics."""
     health_status = {
         "status": "healthy",
-        "engine_type": "CLEAN_LSH_ONLY", 
-        "lsh_required": True,
-        "fallbacks": False,
+        "engine_type": "ES_HNSW", 
+        "uses_lsh": False,
+        "uses_hnsw": True,
         "performance_level": "MAXIMUM",
         "timestamp": time.time()
     }
@@ -435,7 +432,7 @@ async def upload_image(
                 "filename": file.filename,
                 "duplicate_check": check_for_duplicates,
                 "duplicate_found": False,
-                "search_method": "LSH_ONLY"
+                "search_method": "ES_HNSW"
             }
         else:
             return {
@@ -443,7 +440,7 @@ async def upload_image(
                 "filename": file.filename,
                 "duplicate_check": check_for_duplicates,
                 "duplicate_found": True,
-                "search_method": "LSH_ONLY"
+                "search_method": "ES_HNSW"
             }
             
     except Exception as e:
@@ -459,7 +456,7 @@ async def search_similar_images(
     category_filter: Optional[str] = Form(None, description="Filter by category"),
     enable_reranking: Optional[bool] = Form(True, description="Enable smart re-ranking")
 ):
-    """CLEAN similarity search - ALWAYS uses LSH."""
+    """Search for similar images using ES HNSW."""
     
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
@@ -526,12 +523,11 @@ async def search_similar_images(
             "similarity_metric": "cosine",  # Always cosine similarity
             "k_limit": k,
             "min_score": min_score,
-            # CLEAN response - always LSH
-            "search_method": "lsh_only",
+            "search_method": "es_hnsw",
             "dataset_size": dataset_size,
             "performance_optimized": True,
-            "engine_type": "CLEAN_LSH_ONLY",
-            "fallbacks_used": False
+            "engine_type": "ES_HNSW",
+            "uses_lsh": False
         }
 
     except Exception as e:
@@ -545,10 +541,10 @@ async def search_similar_images(
 @app.get("/duplicates")
 async def find_duplicates(
     threshold: float = Query(0.95, description="Similarity threshold for duplicates"),
-    batch_size: int = Query(1000, description="Batch size for processing"),
+    batch_size: int = Query(100, description="Batch size for processing"),
     max_results: int = Query(None, description="Maximum results per image")
 ):
-    """Find duplicates - ALWAYS uses LSH."""
+    """Find duplicate images using ES HNSW."""
     
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
@@ -597,10 +593,9 @@ async def find_duplicates(
             "models_used": models_used,
             "max_results_per_image": max_results,
             "batch_size": batch_size,
-            # CLEAN response - always LSH
-            "search_method": "lsh_only",
+            "search_method": "es_hnsw",
             "performance_level": "MAXIMUM",
-            "engine_type": "CLEAN_LSH_ONLY"
+            "engine_type": "ES_HNSW"
         }
     
     except Exception as e:
@@ -664,7 +659,7 @@ async def clear_search_cache():
 
 @app.get("/performance-guide")
 async def get_performance_guide():
-    """Get performance information for the CLEAN LSH-only system."""
+    """Get performance information and recommendations."""
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
     
@@ -694,18 +689,18 @@ async def get_performance_guide():
             expected_time = "Optimized"
         
         return {
-            "engine_type": "CLEAN_LSH_ONLY",
+            "engine_type": "ES_HNSW",
             "dataset_size": dataset_size,
             "performance_level": performance_level,
             "expected_time": expected_time,
-            "always_lsh": True,
-            "no_fallbacks": True,
+            "uses_hnsw": True,
+            "uses_lsh": False,
             "recommendations": [
-                "✅ System ALWAYS uses LSH for maximum performance",
-                "✅ No configuration needed - automatically optimized",
+                "✅ Using Elasticsearch native HNSW for optimal performance",
+                "✅ Direct vector search with automatic index optimization",
                 f"⚡ Expected search time: {expected_time}",
-                "🔧 LSH indexes automatically maintained",
-                "🚀 Clean codebase with no conditional logic"
+                "🔧 HNSW indexes automatically maintained",
+                "🚀 Scales efficiently to millions of images"
             ],
             "endpoints": {
                 "search": "POST /search",
@@ -733,7 +728,7 @@ async def get_models_api():
             "models": models,
             "total_models": len(models),
             "model_types": list(set(config.model_type for config in models.values())),
-            "engine_type": "CLEAN_LSH_ONLY"
+            "engine_type": "ES_HNSW"
         }
     except Exception as e:
         logger.error(f"Error listing models: {e}")
@@ -843,7 +838,7 @@ async def create_index(
                 "model_configs": model_list,
                 "feature_dimension": feature_dimension,
                 "description": description,
-                "engine_type": "CLEAN_LSH_ONLY"
+                "engine_type": "ES_HNSW"
             }
         else:
             raise HTTPException(status_code=500, detail="Failed to create index")
@@ -892,8 +887,9 @@ async def list_indexes():
         
         return {
             "indexes": clean_indexes,
-            "engine_type": "CLEAN_LSH_ONLY",
-            "always_lsh": True
+            "engine_type": "ES_HNSW",
+            "uses_hnsw": True,
+            "uses_lsh": False
         }
         
     except Exception as e:
@@ -904,16 +900,73 @@ async def list_indexes():
 # Minimal HTTP wrappers for IndexManager methods (to avoid duplication)
 @app.post("/indexes/switch")
 async def switch_index(index_name: str = Form(...)):
-    """Minimal wrapper for IndexManager.switch_to_index()"""
+    """Switch to a different index and reinitialize the search engine."""
+    global search_engine
+    
     if index_manager is None:
         raise HTTPException(status_code=500, detail="Index manager not initialized")
     
+    # First, switch the index configuration
     success = index_manager.switch_to_index(index_name)
-    if success:
-        # TODO: May need to reinitialize search_engine with new index
-        return {"status": "success", "current_index": index_name}
-    else:
+    if not success:
         raise HTTPException(status_code=500, detail="Failed to switch index")
+    
+    # Reinitialize the search engine with the new index
+    try:
+        logger.info(f"🔄 Reinitializing search engine for new index: {index_name}")
+        
+        # Clear old search engine's cache (simple - no LSH!)
+        if search_engine is not None:
+            logger.info("🧹 Clearing old search engine cache...")
+            try:
+                search_engine.clear_cache()
+                logger.info("✅ Old cache cleared")
+            except Exception as cleanup_error:
+                logger.warning(f"Error during cleanup: {cleanup_error}")
+        
+        # Validate that the new index has proper model configuration
+        _mapping_manager.reload_from_file()  # Reload mappings
+        
+        if not _mapping_manager.has_mapping(index_name):
+            error_msg = f"Index '{index_name}' has no model configuration!"
+            logger.error(error_msg)
+            raise HTTPException(status_code=400, detail=error_msg)
+        
+        # Get model configuration for the new index
+        model_configs = _mapping_manager.get_mapping(index_name)
+        logger.info(f"✅ Using models for index '{index_name}': {model_configs}")
+        
+        # Check if index exists in Elasticsearch
+        if not index_manager.es.indices.exists(index=index_name):
+            error_msg = f"Index '{index_name}' does not exist in Elasticsearch!"
+            logger.error(error_msg)
+            raise HTTPException(status_code=404, detail=error_msg)
+        
+        # Create new search config with the new models
+        config = SearchConfig(
+            model_configs=model_configs,
+            cache_results=True
+        )
+        
+        # Reinitialize the search engine
+        search_engine = SimilaritySearchEngine(
+            es_index=index_name,
+            search_config=config,
+            device=settings.device
+        )
+        
+        logger.info(f"✅ Successfully switched to index: {index_name}")
+        
+        return {
+            "status": "success",
+            "current_index": index_name,
+            "model_configs": model_configs,
+            "message": "Search engine reinitialized with new index"
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to reinitialize search engine: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to reinitialize search engine: {str(e)}")
 
 @app.get("/indexes/info") 
 async def get_index_info():
@@ -944,7 +997,7 @@ async def delete_index(index_name: str, confirm: bool = Query(False)):
 
 
 if __name__ == "__main__":
-    logger.info("🚀 Starting CLEAN Near-Duplicate Search Server (LSH-ONLY)")
+    logger.info("🚀 Starting Near-Duplicate Search Server")
     uvicorn.run(
         "main:app",
         host=settings.api_host,

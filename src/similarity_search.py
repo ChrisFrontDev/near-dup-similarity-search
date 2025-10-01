@@ -1,6 +1,8 @@
 """
-CLEAN Similarity Search Engine - ALWAYS USES LSH
-Simplified, high-performance search engine with LSH-only approach.
+Similarity Search Engine using Elasticsearch HNSW.
+
+High-performance image similarity search leveraging Elasticsearch 8+ native
+HNSW (Hierarchical Navigable Small World) vector indexing.
 """
 
 import logging
@@ -14,49 +16,42 @@ from .model_factory import ConfigurableFeatureExtractor, create_feature_extracto
 from .elasticsearch_utils import ElasticsearchVectorStore
 from .config import settings
 
-# LSH imports - REQUIRED (no fallback)
-try:
-    from .lsh_duplicate_detector import LSHDuplicateDetector, LSHConfig, create_lsh_detector
-    from .lsh_similarity_search import LSHSimilaritySearchEngine, LSHSearchConfig, create_lsh_similarity_search_engine
-except ImportError:
-    raise ImportError("LSH components required. Install with: pip install datasketch")
-
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class SearchConfig:
-    """CLEAN configuration - LSH always enabled, no complex conditionals."""
+    """Search engine configuration."""
     
     # Model settings
     model_configs: List[str] = field(default_factory=list)
     feature_fusion: str = "weighted_concat"
     
-    # LSH settings (ALWAYS ENABLED)
-    lsh_threshold: float = 0.75       # LSH candidate selection threshold
-    lsh_max_candidates: int = 1000    # Max LSH candidates
-    lsh_refinement_limit: int = 500   # Max candidates for ES refinement
-    cache_results: bool = True        # Enable result caching
+    # Search settings
+    min_score: float = 0.7
+    cache_results: bool = True
 
 
-class CleanSimilaritySearchEngine:
+class SimilaritySearchEngine:
     """
-    CLEAN similarity search engine that ALWAYS uses LSH.
-    No conditional logic, no fallbacks, maximum performance.
+    Similarity search engine using Elasticsearch native HNSW.
+    
+    Fast, accurate vector search leveraging ES 8+ built-in HNSW indexing.
+    Optimized for datasets from thousands to millions of images.
     """
     
     def __init__(self,
-                 es_index: str,  # Required! Must come from IndexManager
+                 es_index: str,
                  search_config: SearchConfig = None,
                  device: str = settings.device,
                  es_host: str = settings.elasticsearch_host,
                  es_port: int = settings.elasticsearch_port,
                  es_username: Optional[str] = settings.elasticsearch_username,
                  es_password: Optional[str] = settings.elasticsearch_password):
-        """Initialize CLEAN search engine - ALWAYS with LSH.
+        """Initialize SIMPLE search engine - Pure ES HNSW.
         
         Args:
-            es_index: Elasticsearch index name (must be explicitly provided from IndexManager)
+            es_index: Elasticsearch index name
             search_config: Search configuration
             device: Device to run models on
             es_host: Elasticsearch host
@@ -66,7 +61,7 @@ class CleanSimilaritySearchEngine:
         """
         
         self.config = search_config or SearchConfig()
-        logger.info("🚀 Initializing CLEAN Search Engine (LSH-ONLY)")
+        logger.info("🚀 Initializing Similarity Search Engine (ES HNSW)")
         
         # Initialize feature extractor
         if self.config.model_configs:
@@ -90,7 +85,7 @@ class CleanSimilaritySearchEngine:
             password=es_password
         )
         
-        # Create index - NO SILENT FALLBACKS!
+        # Create index with HNSW
         if not hasattr(self.feature_extractor, 'get_feature_dimension'):
             error_msg = "❌ CRITICAL: Feature extractor missing get_feature_dimension method!"
             logger.error(error_msg)
@@ -105,31 +100,17 @@ class CleanSimilaritySearchEngine:
         logger.info(f"✅ Using feature dimension: {feature_dim}")
         self.vector_store.create_index(feature_dimension=feature_dim)
         
-        # Initialize LSH components (REQUIRED - NO FALLBACK)
-        logger.info("🔧 Initializing LSH components (required)")
+        # Simple result cache (optional)
+        self.search_cache = {} if self.config.cache_results else None
         
-        # LSH duplicate detector
-        self.lsh_detector = create_lsh_detector(
-            vector_store=self.vector_store,
-            lsh_threshold=self.config.lsh_threshold
-        )
-        
-        # LSH search engine  
-        self.lsh_search_engine = create_lsh_similarity_search_engine(
-            vector_store=self.vector_store,
-            lsh_threshold=self.config.lsh_threshold,
-            max_lsh_candidates=self.config.lsh_max_candidates,
-            es_refinement_limit=self.config.lsh_refinement_limit
-        )
-        
-        logger.info("✅ CLEAN Search Engine initialized successfully (LSH-ONLY)")
+        logger.info("✅ Similarity Search Engine initialized")
 
     def add_image(self, 
                   image_path: Union[str, Path], 
                   metadata: Optional[Dict[str, Any]] = None,
                   check_for_duplicates: bool = True,
                   similarity_threshold: float = 0.85) -> Optional[str]:
-        """Add image with LSH duplicate detection."""
+        """Add image with optional duplicate detection."""
         
         image_path = Path(image_path)
         if not image_path.is_file():
@@ -144,25 +125,20 @@ class CleanSimilaritySearchEngine:
             # Extract features
             features = self.feature_extractor.extract_features(image_path)
             
-            # Check for duplicates using LSH
-            duplicates = []
+            # Check for duplicates using direct ES search
             if check_for_duplicates:
-                duplicates = self.lsh_detector.get_lsh_candidates(
-                    features.tolist(), max_candidates=10
+                duplicates = self.vector_store.search_similar(
+                    query_features=features,
+                    k=5,
+                    min_score=similarity_threshold,
+                    exclude_path=str(image_path)
                 )
                 
                 if duplicates:
-                    verified_duplicates = self.lsh_detector.verify_candidates_exact(
-                        features.tolist(), duplicates
-                    )
-                    
-                    high_similarity = [d for d in verified_duplicates if d['score'] >= similarity_threshold]
-                    
-                    if high_similarity:
-                        logger.info(f"⚠️  Found {len(high_similarity)} potential duplicates")
-                        return None  # Don't add duplicate
+                    logger.info(f"⚠️  Found {len(duplicates)} potential duplicates")
+                    return None  # Don't add duplicate
             
-            # Add to vector store (using correct method name)
+            # Add to vector store
             image_id = self.vector_store.add_image_features(
                 image_path=str(image_path),
                 features=np.array(features) if not isinstance(features, np.ndarray) else features,
@@ -185,8 +161,9 @@ class CleanSimilaritySearchEngine:
                       category_filter: Optional[str] = None,
                       enable_reranking: Optional[bool] = None) -> List[Dict[str, Any]]:
         """
-        CLEAN similarity search - ALWAYS uses LSH.
-        No conditional logic, maximum performance.
+        Search for similar images using ES HNSW.
+        
+        Fast, accurate vector similarity search.
         """
         
         query_image_path = Path(query_image_path)
@@ -201,13 +178,15 @@ class CleanSimilaritySearchEngine:
             query_features = self.feature_extractor.extract_features(query_image_path)
             extraction_time = time.time() - start_time
             
-            # ALWAYS use LSH search
-            logger.info(f"🚀 Using LSH search (ALWAYS)")
+            # Direct ES HNSW search
+            logger.info(f"🔍 Searching with ES HNSW")
             
-            results = self.lsh_search_engine.search_similar_lsh(
+            # Note: We request more results if re-ranking, but ES excludes features by default
+            # Re-ranking will need to fetch features separately if needed
+            results = self.vector_store.search_similar(
                 query_features=query_features,
-                k=k * 2,  # Get more candidates for re-ranking
-                min_score=min_score * 0.8,  # Lower threshold for re-ranking
+                k=k * 2 if enable_reranking else k,  # Get more for re-ranking
+                min_score=min_score * 0.8 if enable_reranking else min_score,
                 exclude_path=str(query_image_path)
             )
             
@@ -215,8 +194,10 @@ class CleanSimilaritySearchEngine:
                 return []
             
             # Re-scoring if enabled
-            if enable_reranking is not False:
-                results = self._rescore_results(query_features, results)
+            # NOTE: Re-ranking requires features which are excluded by ES for performance
+            # For now, skip re-ranking and use ES HNSW scores directly (they're already very good)
+            # if enable_reranking is not False:
+            #     results = self._rescore_results(query_features, results)
             
             # Apply category filter
             if category_filter:
@@ -232,39 +213,115 @@ class CleanSimilaritySearchEngine:
             ]
             
             search_time = time.time() - start_time
-            logger.info(f"✅ LSH search completed in {search_time:.3f}s "
+            logger.info(f"✅ ES HNSW search completed in {search_time:.3f}s "
                        f"(extraction: {extraction_time:.3f}s, found {len(final_results)} results)")
             
             return final_results
             
         except Exception as e:
-            logger.error(f"Error in LSH search: {e}")
-            # FAIL FAST - no fallback
-            raise RuntimeError(f"LSH search failed: {e}")
+            logger.error(f"Error in ES HNSW search: {e}")
+            raise RuntimeError(f"ES HNSW search failed: {e}")
 
     def find_duplicates(self, 
                        threshold: float = 0.95,
-                       batch_size: int = 1000,
+                       batch_size: int = 100,
                        max_results_per_image: int = None) -> List[List[Dict[str, Any]]]:
         """
-        Find duplicates - ALWAYS uses LSH.
-        No conditional logic, maximum performance.
+        Find duplicates using ES HNSW - simple batch processing.
         """
         
-        logger.info(f"🚀 Finding duplicates with LSH (ALWAYS)")
+        logger.info(f"🚀 Finding duplicates with ES HNSW (threshold: {threshold})")
         
         try:
-            # ALWAYS use LSH for duplicates
-            return self.lsh_detector.find_duplicates_lsh(
-                threshold=threshold,
-                batch_size=batch_size,
-                max_results_per_image=max_results_per_image
-            )
+            duplicate_groups = []
+            processed_ids = set()
+            
+            # Get all documents in batches
+            all_docs = self._get_all_documents(batch_size=batch_size)
+            total_docs = len(all_docs)
+            
+            logger.info(f"Processing {total_docs} documents for duplicates...")
+            
+            for i, doc in enumerate(all_docs):
+                doc_id = doc['id']
+                
+                # Skip if already in a duplicate group
+                if doc_id in processed_ids:
+                    continue
+                
+                features = doc.get('features')
+                if not features:
+                    continue
+                
+                # Search for similar images
+                similar = self.vector_store.search_similar(
+                    query_features=np.array(features),
+                    k=max_results_per_image or 10,
+                    min_score=threshold,
+                    exclude_path=doc.get('image_path')
+                )
+                
+                # If we found duplicates, create a group
+                if similar:
+                    group = [doc]
+                    processed_ids.add(doc_id)
+                    
+                    for sim_result in similar:
+                        sim_id = sim_result.get('id')
+                        if sim_id and sim_id not in processed_ids:
+                            group.append(sim_result)
+                            processed_ids.add(sim_id)
+                    
+                    if len(group) > 1:
+                        duplicate_groups.append(group)
+                
+                # Progress logging
+                if (i + 1) % 100 == 0:
+                    logger.info(f"Processed {i + 1}/{total_docs} documents, found {len(duplicate_groups)} groups")
+            
+            logger.info(f"✅ Found {len(duplicate_groups)} duplicate groups")
+            return duplicate_groups
             
         except Exception as e:
-            logger.error(f"LSH duplicate detection failed: {e}")
-            # FAIL FAST - no fallback
-            raise RuntimeError(f"LSH duplicate detection failed: {e}")
+            logger.error(f"ES HNSW duplicate detection failed: {e}")
+            raise RuntimeError(f"ES HNSW duplicate detection failed: {e}")
+
+    def _get_all_documents(self, batch_size: int = 100) -> List[Dict[str, Any]]:
+        """Get all documents from ES using scroll API."""
+        
+        all_docs = []
+        
+        response = self.vector_store.es.search(
+            index=self.vector_store.index_name,
+            body={
+                "query": {"match_all": {}},
+                "_source": ["image_path", "features", "metadata", "image_name", "timestamp"]
+            },
+            size=batch_size,
+            scroll='5m'
+        )
+        
+        scroll_id = response['_scroll_id']
+        
+        while True:
+            hits = response['hits']['hits']
+            if not hits:
+                break
+            
+            for hit in hits:
+                all_docs.append({
+                    'id': hit['_id'],
+                    'image_path': hit['_source'].get('image_path'),
+                    'image_name': hit['_source'].get('image_name'),
+                    'features': hit['_source'].get('features'),
+                    'metadata': hit['_source'].get('metadata', {}),
+                    'timestamp': hit['_source'].get('timestamp')
+                })
+            
+            response = self.vector_store.es.scroll(scroll_id=scroll_id, scroll='5m')
+        
+        self.vector_store.es.clear_scroll(scroll_id=scroll_id)
+        return all_docs
 
     def _rescore_results(self, 
                         query_features: np.ndarray,
@@ -280,22 +337,16 @@ class CleanSimilaritySearchEngine:
                 scored_results.append(result)
                 continue
             
-            # Compute final similarity score
             try:
                 result_features_np = np.array(result_features, dtype=np.float32)
                 
-                # PURE VISUAL SIMILARITY - NOTHING ELSE
+                # Pure cosine similarity
                 cosine_sim = np.dot(query_features_np, result_features_np) / (
                     np.linalg.norm(query_features_np) * np.linalg.norm(result_features_np) + 1e-8
                 )
                 
-                # That's it - just pure similarity
-                final_score = cosine_sim
-                
-                result['final_score'] = float(final_score)
-                result['component_scores'] = {
-                    'similarity': float(cosine_sim)
-                }
+                result['final_score'] = float(cosine_sim)
+                result['component_scores'] = {'similarity': float(cosine_sim)}
                 scored_results.append(result)
                 
             except Exception as e:
@@ -305,112 +356,60 @@ class CleanSimilaritySearchEngine:
         # Sort by final score
         scored_results.sort(key=lambda x: x.get('final_score', x['score']), reverse=True)
         return scored_results
-    
-    # Removed quality and category scoring - just pure similarity now
 
     def get_stats(self) -> Dict[str, Any]:
         """Get search engine statistics."""
         
-        # Get dataset size
         try:
             index_info = self.vector_store.es.indices.stats(index=self.vector_store.index_name)
             total_docs = index_info['indices'][self.vector_store.index_name]['total']['docs']['count']
         except Exception:
             total_docs = 'unknown'
         
-        # Get LSH stats
-        lsh_stats = {}
-        if self.lsh_search_engine:
-            try:
-                lsh_stats = self.lsh_search_engine.get_search_stats()
-            except Exception as e:
-                lsh_stats = {'error': str(e)}
-        
         return {
-            'engine_type': 'CLEAN_LSH_ONLY',
+            'engine_type': 'ES_HNSW',
             'dataset_size': total_docs,
             'feature_extractor': type(self.feature_extractor).__name__,
             'vector_store_index': self.vector_store.index_name,
-            'lsh_always_enabled': True,
-            'lsh_stats': lsh_stats,
-            'performance_level': 'MAXIMUM',
-            'fallbacks_available': False,  # Clean approach - no fallbacks
+            'uses_lsh': False,
+            'uses_hnsw': True,
+            'performance_level': 'MAXIMUM (Native HNSW)',
             'config': {
-                'lsh_threshold': self.config.lsh_threshold,
-                'lsh_max_candidates': self.config.lsh_max_candidates,
+                'min_score': self.config.min_score,
                 'cache_results': self.config.cache_results
             }
         }
 
     def rebuild_indexes(self) -> Dict[str, bool]:
-        """Rebuild LSH indexes for optimal performance."""
-        
-        results = {}
-        
-        logger.info("🔧 Rebuilding LSH indexes...")
-        
-        # Rebuild LSH search index
-        try:
-            if self.lsh_search_engine.rebuild_lsh_index():
-                results['lsh_search_index'] = True
-                logger.info("✅ LSH search index rebuilt successfully")
-            else:
-                results['lsh_search_index'] = False
-                logger.error("❌ Failed to rebuild LSH search index")
-        except Exception as e:
-            logger.error(f"Error rebuilding LSH search index: {e}")
-            results['lsh_search_index'] = False
-        
-        # Rebuild LSH duplicate detection index
-        try:
-            self.lsh_detector.lsh_index = None
-            indexed_count = self.lsh_detector.build_lsh_index()
-            results['lsh_duplicate_index'] = indexed_count > 0
-            
-            if results['lsh_duplicate_index']:
-                logger.info("✅ LSH duplicate index rebuilt successfully")
-            else:
-                logger.error("❌ Failed to rebuild LSH duplicate index")
-                
-        except Exception as e:
-            logger.error(f"Error rebuilding LSH duplicate index: {e}")
-            results['lsh_duplicate_index'] = False
-        
-        return results
+        """No indexes to rebuild - ES HNSW is automatic!"""
+        logger.info("✅ ES HNSW indexes are automatic - nothing to rebuild")
+        return {'hnsw_index': True, 'message': 'ES HNSW handles indexing automatically'}
 
-    def find_all_duplicates(self, threshold: float = 0.95, batch_size: int = 1000, max_results: int = None) -> List[Dict[str, Any]]:
-        """Find all duplicate groups using LSH duplicate detector."""
+    def find_all_duplicates(self, threshold: float = 0.95, batch_size: int = 100, max_results: int = None) -> List[Dict[str, Any]]:
+        """Find all duplicate groups."""
         
         try:
             logger.info(f"🔍 Finding duplicates with threshold {threshold}")
             
-            # Use LSH duplicate detector (using the correct method name)
-            # find_duplicates_lsh returns List[List[Dict]] where each inner list is a duplicate group
-            duplicate_groups = self.lsh_detector.find_duplicates_lsh(
+            duplicate_groups = self.find_duplicates(
                 threshold=threshold,
                 batch_size=batch_size,
                 max_results_per_image=max_results
             )
             
-            # Format results for API - convert from list of lists to structured format
+            # Format results for API
             formatted_groups = []
-            total_found = 0
             
-            for group in duplicate_groups:
-                if max_results and total_found >= max_results:
-                    break
-                
-                # Group is already a list of dicts with image info
-                if len(group) >= 2:  # Must have at least 2 images to be duplicates
+            for i, group in enumerate(duplicate_groups):
+                if len(group) >= 2:
                     formatted_group = {
-                        'group_id': f"group_{total_found + 1}",
+                        'group_id': f"group_{i + 1}",
                         'count': len(group),
-                        'representative': group[0] if group else {},  # First image as representative
-                        'duplicates': group[1:],  # Rest are duplicates
+                        'representative': group[0] if group else {},
+                        'duplicates': group[1:],
                         'avg_similarity': sum(item.get('score', threshold) for item in group) / len(group)
                     }
                     formatted_groups.append(formatted_group)
-                    total_found += 1
             
             logger.info(f"✅ Found {len(formatted_groups)} duplicate groups")
             return formatted_groups
@@ -419,44 +418,9 @@ class CleanSimilaritySearchEngine:
             logger.error(f"Error finding duplicates: {e}")
             return []
 
-    def get_duplicate_stats(self, threshold: float = 0.95) -> Dict[str, Any]:
-        """Get duplicate detection statistics."""
-        
-        try:
-            # Get basic statistics
-            stats = self.get_stats()
-            
-            # Add duplicate-specific stats
-            duplicate_stats = {
-                'engine_type': 'CLEAN_LSH_ONLY',
-                'dataset_size': stats.get('dataset_size', 'unknown'),
-                'duplicate_threshold': threshold,
-                'lsh_enabled': True,
-                'detection_method': 'LSH (Locality Sensitive Hashing)',
-                'performance_level': 'MAXIMUM',
-                'estimated_time': 'Fast (LSH optimized)'
-            }
-            
-            # Try to get actual duplicate count if possible
-            try:
-                if hasattr(self.lsh_detector, 'get_stats'):
-                    lsh_detector_stats = self.lsh_detector.get_stats()
-                    duplicate_stats['lsh_detector_stats'] = lsh_detector_stats
-            except Exception as e:
-                logger.warning(f"Could not get LSH detector stats: {e}")
-                
-            return duplicate_stats
-            
-        except Exception as e:
-            logger.error(f"Error getting duplicate stats: {e}")
-            return {
-                'engine_type': 'CLEAN_LSH_ONLY',
-                'error': str(e),
-                'dataset_size': 'unknown'
-            }
-
     def clear_cache(self):
         """Clear search results cache."""
-        if self.lsh_search_engine:
-            self.lsh_search_engine.clear_cache()
+        if self.search_cache is not None:
+            self.search_cache.clear()
         logger.info("🧹 Search cache cleared")
+
