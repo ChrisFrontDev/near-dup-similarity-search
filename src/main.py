@@ -25,6 +25,7 @@ from .security_utils import (
     safe_static_url,
     extract_image_metadata
 )
+from .s3_utils import is_s3_url, download_from_s3, extract_s3_metadata
 from .exceptions import (
     SimilaritySearchError,
     IndexNotFoundError,
@@ -406,6 +407,148 @@ async def upload_image(
             final_path.unlink()
         logger.error(f"Error processing uploaded image {file.filename}: {e}")
         raise HTTPException(status_code=500, detail=f"Error processing image: {e}")
+
+
+@app.post("/index-from-s3")
+async def index_image_from_s3(
+    s3_url: str = Form(..., description="S3 URL of the image"),
+    category: Optional[str] = Form(None, description="Image category"),
+    check_for_duplicates: bool = Form(True),
+    similarity_threshold: float = Form(0.85),
+    metadata: Optional[Dict[str, Any]] = Form(None, description="Additional metadata as JSON")
+):
+    """
+    Index an image from S3 URL (production workflow).
+    
+    Downloads the image temporarily, extracts features, stores S3 URL in index.
+    The image is NOT saved locally - only S3 URL is stored.
+    
+    Example:
+        curl -X POST "http://localhost:8000/index-from-s3" \\
+          -F "s3_url=s3://my-bucket/images/photo.jpg" \\
+          -F "category=products"
+    """
+    
+    if search_engine is None:
+        raise HTTPException(status_code=500, detail="Search engine not initialized")
+    
+    # Validate S3 URL format
+    if not is_s3_url(s3_url):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid S3 URL format. Expected s3://bucket/key or https://... format, got: {s3_url}"
+        )
+    
+    local_temp_file = None
+    
+    try:
+        # Extract S3 metadata
+        s3_metadata = extract_s3_metadata(s3_url)
+        
+        logger.info(
+            "Indexing image from S3",
+            extra={
+                "s3_url": s3_url,
+                "bucket": s3_metadata["bucket"],
+                "key": s3_metadata["key"]
+            }
+        )
+        
+        # Download from S3 to temporary file
+        local_temp_file = download_from_s3(s3_url)
+        
+        # Validate downloaded file
+        if not local_temp_file.exists() or local_temp_file.stat().st_size == 0:
+            raise HTTPException(status_code=500, detail="Failed to download from S3")
+        
+        # Extract features (using local temp file)
+        logger.info(f"Extracting features from downloaded S3 image")
+        
+        # Prepare metadata (combine S3 metadata with user metadata)
+        combined_metadata = {
+            "s3_url": s3_url,
+            "bucket": s3_metadata["bucket"],
+            "s3_key": s3_metadata["key"],
+            "category": category or "s3_uploaded",
+            "source": "s3",
+            "filename": s3_metadata["filename"],
+            **(metadata or {})
+        }
+        
+        # Extract image metadata (dimensions, etc.)
+        image_metadata = extract_image_metadata(local_temp_file)
+        combined_metadata.update(image_metadata)
+        
+        # Add to index (uses temp file for features, but stores S3 URL as image_path)
+        # This is the key: we extract features from local temp, but store S3 URL
+        features = search_engine.feature_extractor.extract_features(str(local_temp_file))
+        
+        if features is None:
+            raise HTTPException(status_code=422, detail="Failed to extract features from image")
+        
+        # Check for duplicates if requested
+        if check_for_duplicates:
+            similar_images = search_engine.search_by_features(
+                features, k=1, min_score=similarity_threshold
+            )
+            
+            if similar_images and similar_images[0]["score"] >= similarity_threshold:
+                return {
+                    "message": "Duplicate detected - image not added",
+                    "s3_url": s3_url,
+                    "duplicate_check": True,
+                    "duplicate_found": True,
+                    "similar_image": similar_images[0]
+                }
+        
+        # Store in Elasticsearch with S3 URL as image_path
+        import numpy as np
+        doc_id = search_engine.vector_store.add_image_features(
+            image_path=s3_url,  # Store S3 URL, not local path!
+            features=np.array(features),
+            metadata=combined_metadata,
+            refresh=True
+        )
+        
+        logger.info(
+            "Successfully indexed S3 image",
+            extra={
+                "s3_url": s3_url,
+                "doc_id": doc_id
+            }
+        )
+        
+        return {
+            "message": "Image indexed successfully from S3",
+            "image_id": doc_id,
+            "s3_url": s3_url,
+            "bucket": s3_metadata["bucket"],
+            "key": s3_metadata["key"],
+            "filename": s3_metadata["filename"],
+            "category": combined_metadata["category"],
+            "duplicate_check": check_for_duplicates,
+            "duplicate_found": False
+        }
+        
+    except ImportError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"boto3 is required for S3 support. Install with: pip install boto3"
+        )
+    except Exception as e:
+        logger.error(
+            "Error indexing image from S3",
+            extra={"s3_url": s3_url, "error": str(e)}
+        )
+        raise HTTPException(status_code=500, detail=f"Error indexing image from S3: {e}")
+    finally:
+        # Clean up temporary file
+        if local_temp_file and local_temp_file.exists():
+            try:
+                local_temp_file.unlink()
+                logger.debug(f"Cleaned up temp file: {local_temp_file}")
+            except Exception as cleanup_error:
+                logger.warning(f"Failed to clean up temp file: {cleanup_error}")
 
 
 @app.post("/search")

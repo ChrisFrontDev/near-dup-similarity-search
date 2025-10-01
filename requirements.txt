@@ -18,3 +18,4 @@ sentencepiece>=0.2.0  # Required for SigLIP tokenization
 protobuf>=4.0.0  # Required for SigLIP models
 tqdm>=4.64.0  # Progress bars for large-scale processing
 psutil>=5.9.0  # System monitoring for health checks
+boto3>=1.28.0  # AWS S3 support for production (optional, only needed for S3 integration)
