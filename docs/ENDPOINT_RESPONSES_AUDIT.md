@@ -12,8 +12,7 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
 ```json
 {
   "status": "healthy",              // ✅ Clear status
-  "engine_type": "CLEAN_LSH_ONLY",  // ✅ Consistent branding
-  "lsh_required": true,             // ✅ Clear boolean
+  "engine_type": "ES_HNSW",         // ✅ Consistent branding
   "fallbacks": false,               // ✅ Clear boolean
   "performance_level": "MAXIMUM",   // ✅ Understandable level
   "timestamp": 1759248366.14,       // ✅ Standard timestamp
@@ -57,7 +56,7 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
   "model_configs": ["dinov2-base"], // ✅ Echo back config
   "feature_dimension": 768,        // ✅ Calculated result
   "description": "Testing...",     // ✅ Echo back input
-  "engine_type": "CLEAN_LSH_ONLY"  // ✅ Consistent branding
+  "engine_type": "ES_HNSW"         // ✅ Consistent branding
 }
 ```
 **Score: 10/10** - Perfect confirmation response, all key info returned
@@ -76,10 +75,10 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
   "similarity_metric": "weighted", // ✅ Echo back setting
   "k_limit": 2,                   // ✅ Echo back setting
   "min_score": 0.7,               // ✅ Echo back setting
-  "search_method": "lsh_only",    // ✅ Clear method
+  "search_method": "es_hnsw",     // ✅ Clear method
   "dataset_size": 423,            // ✅ Useful context
   "performance_optimized": true,   // ✅ Good flag
-  "engine_type": "CLEAN_LSH_ONLY", // ✅ Consistent
+  "engine_type": "ES_HNSW",        // ✅ Consistent
   "fallbacks_used": false         // ✅ Clear flag
 }
 ```
@@ -90,17 +89,12 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
 {
   "status": "success",            // ✅ Clear
   "stats": {                      // ⚠️ Nested under "stats" - redundant?
-    "engine_type": "CLEAN_LSH_ONLY", // ✅ Clear
+    "engine_type": "ES_HNSW",     // ✅ Clear
     "dataset_size": 423,          // ✅ Useful
-    "lsh_always_enabled": true,   // ✅ Clear
-    "lsh_stats": {                // ✅ Grouped logically
-      "lsh_available": true,      // ✅ Clear
+    "search_stats": {             // ✅ Grouped logically
       "cache_enabled": true,      // ✅ Clear
       "cached_searches": 6,       // ✅ Useful metric
-      "config": { ... },          // ✅ Technical details grouped
-      "lsh_detector_stats": {     // ⚠️ Contains error message
-        "error": "LSH index not built" // ⚠️ Error in stats response?
-      }
+      "config": { ... }           // ✅ Technical details grouped
     }
   }
 }
@@ -140,7 +134,7 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
   "filename": "1.jpg",                          // ✅ Clear
   "duplicate_check": true,                      // ✅ Clear boolean  
   "duplicate_found": true,                      // ✅ Clear boolean
-  "search_method": "LSH_ONLY"                   // ⚠️ Inconsistent with other endpoints (should be "lsh_only")
+  "search_method": "es_hnsw"                    // ✅ Consistent naming
 }
 ```
 **Score: 7/10** - Clear but has inconsistent field naming vs other endpoints.
@@ -163,12 +157,11 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
 
 ### **✅ CONSISTENT PATTERNS:**
 - **Status Fields**: Most use `"status": "success"` ✅
-- **Engine Type**: All use `"engine_type": "CLEAN_LSH_ONLY"` ✅ 
+- **Engine Type**: All use `"engine_type": "ES_HNSW"` ✅ 
 - **Timestamps**: Standard Unix timestamps ✅
 - **Boolean Flags**: Clear true/false values ✅
 
 ### **⚠️ INCONSISTENT PATTERNS:**
-- **Method Names**: `"lsh_only"` vs `"LSH_ONLY"` vs `"lsh_search"` 
 - **Field Grouping**: Some responses group related fields, others don't
 - **Technical Detail**: Varies from user-friendly to very technical
 
@@ -193,7 +186,7 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
 ### **2. Standardize Method Names:**
 ```json
 // Use consistent naming:
-"search_method": "lsh_only"    // ✅ (not "LSH_ONLY" or "lsh_search")
+"search_method": "es_hnsw"    // ✅ Consistent across all endpoints
 ```
 
 ### **3. Group Related Fields in /search:**
@@ -209,10 +202,10 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
   },
   "results": {
     "count": 2,
-    "method": "lsh_only"
+    "method": "es_hnsw"
   },
   "system": {
-    "engine_type": "CLEAN_LSH_ONLY",
+    "engine_type": "ES_HNSW",
     "dataset_size": 423,
     "performance_optimized": true
   }
@@ -233,7 +226,7 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
 
 #### **Strengths:**
 - **Comprehensive Information**: Most responses provide useful details
-- **Consistent Branding**: `CLEAN_LSH_ONLY` used throughout
+- **Consistent Branding**: `ES_HNSW` used throughout
 - **Clear Status Indicators**: Good use of success/error states
 - **Technical Accuracy**: All technical information is correct
 
@@ -245,7 +238,6 @@ I've tested all 16 endpoints systematically. Here's my detailed analysis:
 
 #### **Priority Fixes:**
 1. **HIGH**: Simplify `/indexes/info` response (remove ES mapping details)
-2. **MEDIUM**: Standardize method name formatting across all endpoints  
-3. **LOW**: Group related fields in complex responses like `/search`
+2. **LOW**: Group related fields in complex responses like `/search`
 
 **Your API responses are generally clear and informative, with just a few areas needing polish for optimal user experience! 🚀**

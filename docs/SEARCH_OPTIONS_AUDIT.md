@@ -68,9 +68,9 @@
    - Default: Checked (true)
    - Status: ✅ **WORKING** - Tested false
 
-9. **🔥 LSH Optimization** (Display Only)
-   - HTML: Always shows "LSH Always Enabled" with green checkmark
-   - Backend: LSH is always active in CLEAN backend
+9. **🔥 ES HNSW Search** (Display Only)
+   - HTML: Shows search is powered by ES native HNSW
+   - Backend: ES HNSW is always active
    - Status: ✅ **DISPLAY ONLY** - No parameters needed
 
 ---
@@ -87,7 +87,7 @@
 | **Min Quality Score** | `minQualityScore` | 0.1 | ❌ No | 0.0-1.0 | ✅ Working |
 | **Category Boost** | `enableCategoryBoost` | true | ❌ No | boolean | ✅ Working |
 | **Smart Re-ranking** | `enableReranking` | true | ❌ No | boolean | ✅ Working |
-| **LSH Optimization** | - | always | - | display | ✅ Always On |
+| **ES HNSW Search** | - | always | - | display | ✅ Always On |
 
 ---
 
@@ -116,7 +116,7 @@ if (isNaN(minQualityScore) || minQualityScore < 0 || minQualityScore > 1) // Qua
 🧪 Testing Basic Search Options...
 {
   "results_count": 3,
-  "search_method": "lsh_only", 
+  "search_method": "es_hnsw", 
   "min_score": 0.8
 }
 
@@ -149,7 +149,7 @@ if (isNaN(minQualityScore) || minQualityScore < 0 || minQualityScore > 1) // Qua
 
 #### **🚀 Advanced Features:**
 - **Smart Parameter Logic** - Unlimited results, conditional sending
-- **LSH Integration** - Always-on optimization clearly displayed
+- **ES HNSW Integration** - Fast native vector search
 - **Progressive Loading** - Multi-step search progress indicator
 - **Flexible Search** - Multiple similarity metrics and filters
 

@@ -14,7 +14,7 @@ from tqdm import tqdm
 import gc
 import torch
 
-from .similarity_search import CleanSimilaritySearchEngine, SearchConfig
+from .similarity_search import SimilaritySearchEngine, SearchConfig
 from .config import settings
 
 # Configure logging
@@ -63,7 +63,7 @@ def batch_check_existing_images(clean_engine, image_paths: List[Path]) -> set:
         return set()  # If check fails, process all images
 
 
-def process_images_in_batches(clean_engine: CleanSimilaritySearchEngine,
+def process_images_in_batches(clean_engine: SimilaritySearchEngine,
                             image_paths: List[Path],
                             batch_size: int = 200,  # Increased for better throughput
                             check_duplicates: bool = True,
@@ -274,7 +274,7 @@ def main():
         model_configs=model_configs   # Use correct models from index config
     )
     
-    clean_engine = CleanSimilaritySearchEngine(
+    clean_engine = SimilaritySearchEngine(
         es_index=target_index,  # Required first parameter
         search_config=config,
         device=settings.device

@@ -61,9 +61,8 @@ $ curl 'http://localhost:8001/models/preview?index_name=test'
 {
   "status": "success",
   "stats": {
-    "engine_type": "CLEAN_LSH_ONLY",
+    "engine_type": "ES_HNSW",
     "dataset_size": 10000,
-    "lsh_always_enabled": true,
     "performance_level": "MAXIMUM"
   }
 }

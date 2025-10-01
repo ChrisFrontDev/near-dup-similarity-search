@@ -12,7 +12,7 @@ Your Near-Duplicate Similarity Search application is now **CLEAN, PRODUCTION-REA
 - **✅ Production Error Handling**: All failures now explicit with clear guidance
 
 ### 2. **⚡ FRONTEND-BACKEND ALIGNMENT**
-- **✅ Removed Legacy Parameters**: Cleaned up unused `force_lsh_search` (LSH always enabled)
+- **✅ Removed Legacy Parameters**: Cleaned up unused search parameters
 - **✅ Parameter Alignment**: Frontend now sends exactly what backend expects
 - **✅ Clean Terminology**: Consistent naming throughout the stack
 
@@ -36,19 +36,18 @@ Your Near-Duplicate Similarity Search application is now **CLEAN, PRODUCTION-REA
 ```
 ✅ GET  /                    - Homepage
 ✅ GET  /health              - Comprehensive health check
-✅ POST /search              - LSH-optimized similarity search  
+✅ POST /search              - ES HNSW similarity search  
 ✅ POST /upload              - Image upload with duplicate detection
-✅ GET  /duplicates          - LSH duplicate detection
+✅ GET  /duplicates          - Duplicate detection
 ✅ GET  /stats               - System statistics
 ✅ GET  /models              - Available model configurations
 ✅ GET  /indexes             - List configured indexes
 ✅ POST /indexes/create      - Create new index with models
-✅ POST /rebuild-indexes     - Rebuild LSH indexes
 ✅ POST /clear-cache         - Clear search cache
 ```
 
 ### **Performance Optimizations**
-- **🚀 3x Faster Processing**: Batch duplicate checking + batch feature extraction
+- **🚀 Fast Search**: ES native HNSW for efficient vector search
 - **💾 Memory Efficient**: Active memory management for large datasets
 - **⚡ GPU Optimized**: Batch processing at model level
 - **📊 Progress Tracking**: Real-time processing statistics
@@ -156,8 +155,7 @@ curl http://localhost:8000/stats | jq
 ```json
 {
   "status": "healthy",
-  "engine_type": "CLEAN_LSH_ONLY",
-  "lsh_required": true,
+  "engine_type": "ES_HNSW",
   "fallbacks": false,
   "performance_level": "MAXIMUM",
   "search_engine": "initialized",
@@ -180,7 +178,7 @@ curl http://localhost:8000/stats | jq
 ## 🎯 **YOUR APPLICATION IS NOW:**
 
 - **🏭 PRODUCTION-READY**: Comprehensive error handling and monitoring
-- **🚀 HIGH-PERFORMANCE**: 3x faster with LSH-only optimization 
+- **🚀 HIGH-PERFORMANCE**: Fast ES native HNSW vector search
 - **🔒 SECURE**: No silent failures, explicit configuration required
 - **📊 SCALABLE**: Handles millions of images with consistent performance
 - **🧹 CLEAN**: Consistent terminology, aligned frontend-backend

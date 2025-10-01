@@ -58,7 +58,6 @@ DELETE /indexes/{name}  ✅ Index deletion
 POST /upload            ✅ File upload with duplicate detection
 POST /search            ✅ Similarity search
 GET /duplicates         ✅ Duplicate detection
-POST /rebuild-indexes   ✅ Index rebuilding
 POST /clear-cache       ✅ Cache clearing
 ```
 
