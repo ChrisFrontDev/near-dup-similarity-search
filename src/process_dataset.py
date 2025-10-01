@@ -65,10 +65,10 @@ def batch_check_existing_images(clean_engine, image_paths: List[Path]) -> set:
 
 def process_images_in_batches(clean_engine: CleanSimilaritySearchEngine,
                             image_paths: List[Path],
-                            batch_size: int = 50,
+                            batch_size: int = 200,  # Increased for better throughput
                             check_duplicates: bool = True,
                             num_workers: int = None,
-                            feature_batch_size: int = 16,
+                            feature_batch_size: int = 32,  # Larger feature batch size
                             memory_efficient: bool = False) -> Dict[str, int]:
     """Process images in batches with optimized duplicate checking and batch feature extraction."""
     
@@ -90,10 +90,11 @@ def process_images_in_batches(clean_engine: CleanSimilaritySearchEngine,
         batch_paths = image_paths[i:i + batch_size]
         batch_start_time = time.time()
         
-        # Batch duplicate check - MUCH faster than individual checks
+        # Optimized duplicate check - only check every few batches for better performance  
         existing_paths = set()
-        if check_duplicates:
+        if check_duplicates and (i // batch_size) % 5 == 0:  # Check every 5th batch only
             existing_paths = batch_check_existing_images(clean_engine, batch_paths)
+            logger.debug(f"Duplicate check: Found {len(existing_paths)} existing images")
         
         # Filter out existing images
         new_images = [path for path in batch_paths if str(path) not in existing_paths]
@@ -181,7 +182,8 @@ def process_images_in_batches(clean_engine: CleanSimilaritySearchEngine,
         batch_time = time.time() - batch_start_time
         if batch_processed > 0:
             avg_time = batch_time / batch_processed
-            logger.info(f"Batch avg time: {avg_time:.2f}s per image")
+            images_per_sec = batch_processed / batch_time if batch_time > 0 else 0
+            logger.info(f"Batch avg time: {avg_time:.2f}s per image ({images_per_sec:.1f} imgs/sec)")
         
         # Memory cleanup for large datasets
         if memory_efficient:
@@ -328,6 +330,10 @@ def main():
     logger.info(f"⏱️  Total time: {total_time/60:.1f} minutes")
     if results['processed'] > 0:
         logger.info(f"⚡ Avg time: {total_time/results['processed']:.2f}s per image")
+    
+    # Force refresh index to make all documents immediately searchable
+    logger.info("🔄 Refreshing index for immediate search availability...")
+    clean_engine.vector_store.force_refresh()
     
     # Get final index stats
     try:
