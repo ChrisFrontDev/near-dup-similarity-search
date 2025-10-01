@@ -208,13 +208,6 @@ Visit **http://localhost:8001/docs** for interactive Swagger UI documentation wi
 - **CLIP**: Vision-language models (base/large)
 - **SigLIP**: Improved CLIP-style models (base/so400m)
 
-### Model Selection Guide
-- **Speed**: `dinov2-small` (384D, fastest)
-- **Balanced**: `dinov2-base` (768D, good speed/quality)
-- **Quality**: `dinov2-large` (1024D, high quality)
-- **Maximum Quality**: `dinov2-giant` (1536D, best quality)
-- **Cross-modal**: `clip-base/large` (768D, text/image)
-- **Similarity**: `siglip-so400m` (1152D, excellent for similarity)
 
 ## 🛠️ Configuration
 
