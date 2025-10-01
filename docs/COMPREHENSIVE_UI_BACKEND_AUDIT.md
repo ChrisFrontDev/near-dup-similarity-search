@@ -60,7 +60,6 @@ POST /search            ✅ Similarity search
 GET /duplicates         ✅ Duplicate detection
 POST /rebuild-indexes   ✅ Index rebuilding
 POST /clear-cache       ✅ Cache clearing
-GET /performance-guide  ✅ Performance information
 ```
 
 ### **✅ FORM VALIDATION WORKING:**

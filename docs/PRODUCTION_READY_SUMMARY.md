@@ -45,7 +45,6 @@ Your Near-Duplicate Similarity Search application is now **CLEAN, PRODUCTION-REA
 ✅ POST /indexes/create      - Create new index with models
 ✅ POST /rebuild-indexes     - Rebuild LSH indexes
 ✅ POST /clear-cache         - Clear search cache
-✅ GET  /performance-guide   - Performance recommendations
 ```
 
 ### **Performance Optimizations**
@@ -63,8 +62,6 @@ curl http://localhost:8000/health
 # System statistics
 curl http://localhost:8000/stats  
 
-# Performance guide with recommendations
-curl http://localhost:8000/performance-guide
 ```
 
 ---

@@ -225,21 +225,6 @@ def test_stats_endpoints(base_url):
         print_test(f"GET /stats - Error: {e}", "fail")
         failed += 1
     
-    # Test /performance-guide
-    try:
-        response = requests.get(f"{base_url}/performance-guide")
-        if response.status_code == 200:
-            data = response.json()
-            print_test("GET /performance-guide - Performance recommendations", "pass")
-            print_test(f"  Performance level: {data.get('performance_level')}", "info")
-            passed += 1
-        else:
-            print_test(f"GET /performance-guide - Status {response.status_code}", "fail")
-            failed += 1
-    except Exception as e:
-        print_test(f"GET /performance-guide - Error: {e}", "fail")
-        failed += 1
-    
     print(f"\n{Colors.BOLD}Statistics Endpoints: {passed} passed, {failed} failed{Colors.END}")
     return failed == 0
 
