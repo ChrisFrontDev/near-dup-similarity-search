@@ -116,25 +116,56 @@ async def startup_event():
         # Get current index - NO FALLBACKS!
         current_index = index_manager.current_index
         if not current_index:
-            error_msg = "❌ CRITICAL: No current index configured! API cannot start without proper index configuration."
+            error_msg = "❌ CRITICAL: No current index configured!"
             logger.error(error_msg)
-            logger.error("💡 Please set a current index using the frontend or configure config/index_config.json")
-            logger.error("💡 Available indexes can be checked via the /indexes endpoint")
+            logger.error("💡 First-time setup required. Please create an index:")
+            logger.error(f"   1. Ensure Elasticsearch is running: http://{settings.elasticsearch_host}:{settings.elasticsearch_port}")
+            logger.error(f"   2. Create config/index_config.json with:")
+            logger.error(f'      {{"current_index": "eva02_default_v1", "last_updated": "..."}}')
+            logger.error(f"   3. Start server and create index via Web UI at http://localhost:{settings.api_port}")
+            logger.error(f"   4. Or use API: POST /indexes/create")
             raise ValueError(error_msg)
             
         # Validate that the current index has proper model configuration
         _mapping_manager.reload_from_file()  # Ensure latest mappings are loaded
         
         if not _mapping_manager.has_mapping(current_index):
-            error_msg = f"❌ CRITICAL: Index '{current_index}' has no model configuration! Cannot determine which models to use."
-            logger.error(error_msg) 
-            logger.error(f"📋 Available configured indexes: {list(_mapping_manager.get_all_mappings().keys())}")
-            logger.error("💡 Please create the index properly with explicit model configuration")
+            error_msg = f"❌ CRITICAL: Index '{current_index}' has no model configuration!"
+            logger.error(error_msg)
+            all_mappings = _mapping_manager.get_all_mappings()
+            if all_mappings:
+                logger.error(f"📋 Available configured indexes: {list(all_mappings.keys())}")
+                logger.error(f"💡 Option 1: Switch to existing index in config/index_config.json")
+            else:
+                logger.error("📋 No model mappings found in config/index_model_mappings.json")
+                logger.error(f"💡 Add mapping to config/index_model_mappings.json:")
+                logger.error(f'   {{"{current_index}": ["eva02-large"]}}')
+            logger.error(f"💡 Option 2: Create new index via Web UI with proper model selection")
             raise ValueError(error_msg)
         
         # Get model configuration for the current index
         model_configs = _mapping_manager.get_mapping(current_index)
         logger.info(f"✅ Using models for index '{current_index}': {model_configs}")
+        
+        # Check Elasticsearch connection and index existence
+        try:
+            index_exists = index_manager.base_store.es.indices.exists(index=current_index)
+        except Exception as es_error:
+            error_msg = f"❌ CRITICAL: Cannot connect to Elasticsearch: {es_error}"
+            logger.error(error_msg)
+            logger.error(f"💡 Please ensure Elasticsearch is running on {settings.elasticsearch_host}:{settings.elasticsearch_port}")
+            raise RuntimeError(error_msg)
+        
+        if not index_exists:
+            error_msg = f"❌ CRITICAL: Index '{current_index}' does not exist in Elasticsearch!"
+            logger.error(error_msg)
+            logger.error(f"💡 Please create the index using one of these methods:")
+            logger.error(f"   1. Web UI: Go to http://localhost:{settings.api_port} → Index Management → Create New Index")
+            logger.error(f"   2. API: POST /indexes/create with index_name='{current_index}' and model_configs={model_configs}")
+            logger.error(f"   3. CLI: python -m src.index_manager create --index {current_index} --dimension 1024")
+            raise ValueError(error_msg)
+        
+        logger.info(f"✅ Index '{current_index}' exists and is ready")
         
         # Create CLEAN search config (LSH-ONLY) with explicit models
         config = SearchConfig(

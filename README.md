@@ -208,6 +208,23 @@ Visit **http://localhost:8001/docs** for interactive Swagger UI documentation wi
 - **CLIP**: Vision-language models (base/large)
 - **SigLIP**: Improved CLIP-style models (base/so400m)
 
+## 🎯 feat/v1 Branch (EVA02 Default)
+
+This branch uses **EVA02-Large** as the default model. Before running, create the `eva02_default_v1` index:
+
+```bash
+# 1. Start Elasticsearch
+docker-compose up -d
+
+# 2. Start the server
+source venv/bin/activate
+python run.py
+
+# 3. Create the index via Web UI:
+# Go to http://localhost:8000 → Index Management → Create New Index
+# - Name: eva02_default_v1
+# - Model: eva02-large
+```
 
 ## 🛠️ Configuration
 
