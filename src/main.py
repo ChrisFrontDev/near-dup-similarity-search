@@ -90,9 +90,13 @@ import tempfile
 temp_dir = Path(tempfile.gettempdir()) / "near_dup_search_queries"
 temp_dir.mkdir(exist_ok=True)
 
+# Local development uploads directory (for testing only, production uses S3)
+uploads_dir = Path("temp_uploads")
+uploads_dir.mkdir(exist_ok=True)
+
 # Mount static files
-# Note: No /uploads mount - images are in dataset/ only
 app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
+app.mount("/temp_uploads", StaticFiles(directory="temp_uploads"), name="uploads")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
@@ -326,7 +330,12 @@ async def upload_image(
     check_for_duplicates: bool = Form(True),
     similarity_threshold: float = Form(0.85)
 ):
-    """Upload image and add to index (stored in dataset/uploaded/)."""
+    """
+    Upload image and add to index.
+    
+    Local dev: Saves to temp_uploads/ (temporary, for testing only)
+    Production: Use image_path parameter with S3 URL instead
+    """
     
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
@@ -337,9 +346,9 @@ async def upload_image(
     # Security: Sanitize filename
     safe_filename = sanitize_filename(file.filename)
     
-    # Save to organized location in dataset
-    upload_category = category or "uploaded"
-    upload_path = Path("dataset") / upload_category
+    # Save to temp uploads directory (local dev only)
+    upload_category = category or "dev"
+    upload_path = uploads_dir / upload_category
     upload_path.mkdir(parents=True, exist_ok=True)
     
     final_path = upload_path / safe_filename

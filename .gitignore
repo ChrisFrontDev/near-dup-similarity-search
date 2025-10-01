@@ -1,6 +1,7 @@
 # Dataset and data files
 dataset/
 data/
+temp_uploads/
 *.csv
 *.json
 *.parquet

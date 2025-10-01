@@ -100,13 +100,14 @@ def test_safe_static_url():
     
     # Create temporary test directories (matching current app structure)
     dataset_dir = Path("dataset").resolve()
-    uploaded_dir = dataset_dir / "uploaded"
+    temp_uploads_dir = Path("temp_uploads").resolve()
+    temp_uploads_dev = temp_uploads_dir / "dev"
     
     # Ensure directories exist for testing
-    uploaded_dir.mkdir(parents=True, exist_ok=True)
+    temp_uploads_dev.mkdir(parents=True, exist_ok=True)
     
     # Create test files
-    test_upload_file = uploaded_dir / "test_upload.jpg"
+    test_upload_file = temp_uploads_dev / "test_upload.jpg"
     test_dataset_file = dataset_dir / "test_dataset.jpg"
     
     test_upload_file.touch()
@@ -114,11 +115,11 @@ def test_safe_static_url():
     
     tests = [
         # (input_path, should_pass, description)
-        (test_upload_file, True, "Valid uploaded file"),
+        (test_upload_file, True, "Valid temp upload file"),
         (test_dataset_file, True, "Valid dataset file"),
         (Path("/etc/passwd"), False, "System file"),
         (Path("../../../sensitive.jpg"), False, "Directory traversal"),
-        (uploaded_dir / "new_file.jpg", True, "New file in uploaded directory"),
+        (temp_uploads_dev / "new_file.jpg", True, "New file in temp_uploads"),
     ]
     
     passed = 0

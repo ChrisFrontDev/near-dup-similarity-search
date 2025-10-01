@@ -131,7 +131,8 @@ def safe_static_url(image_path: Path) -> str:
     try:
         # Define allowed directories (resolved to absolute paths)
         allowed_dirs = {
-            'dataset': Path('dataset').resolve()
+            'dataset': Path('dataset').resolve(),
+            'temp_uploads': Path('temp_uploads').resolve()
         }
         
         # Resolve the image path to absolute path
