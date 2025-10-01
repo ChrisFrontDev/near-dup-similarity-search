@@ -22,18 +22,13 @@ class Settings(BaseSettings):
     # Legacy settings REMOVED - no more silent fallbacks to hardcoded models
     device: str = "cpu"  # Will be auto-detected to use GPU if available
     
-    # Image processing settings
-    max_image_size: int = 1024
-    supported_formats: list = [".jpg", ".jpeg", ".png", ".bmp", ".tiff"]
-    
-    # Search settings
+    # Search settings (defaults for Elasticsearch)
     similarity_threshold: float = 0.8
     max_results: int = 10
     
     # API settings
     api_host: str = "0.0.0.0"
     api_port: int = 8000
-    upload_dir: str = "uploads"
     
     class Config:
         env_file = ".env"
