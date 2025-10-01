@@ -171,6 +171,12 @@ async def get_homepage():
 
 @app.get("/health")
 async def health_check():
+    """Simple health check endpoint."""
+    return True
+
+
+@app.get("/health/status")
+async def health_status():
     """Comprehensive health check endpoint with performance metrics."""
     health_status = {
         "status": "healthy",
