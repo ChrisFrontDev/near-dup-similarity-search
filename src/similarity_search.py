@@ -158,8 +158,7 @@ class SimilaritySearchEngine:
                       query_image_path: Union[str, Path],
                       k: int = 10,
                       min_score: float = 0.7,
-                      category_filter: Optional[str] = None,
-                      enable_reranking: Optional[bool] = None) -> List[Dict[str, Any]]:
+                      category_filter: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Search for similar images using ES HNSW.
         
@@ -182,22 +181,16 @@ class SimilaritySearchEngine:
             logger.info(f"🔍 Searching with ES HNSW")
             
             # Note: We request more results if re-ranking, but ES excludes features by default
-            # Re-ranking will need to fetch features separately if needed
+            # Search with ES HNSW
             results = self.vector_store.search_similar(
                 query_features=query_features,
-                k=k * 2 if enable_reranking else k,  # Get more for re-ranking
-                min_score=min_score * 0.8 if enable_reranking else min_score,
+                k=k,
+                min_score=min_score,
                 exclude_path=str(query_image_path)
             )
             
             if not results:
                 return []
-            
-            # Re-scoring if enabled
-            # NOTE: Re-ranking requires features which are excluded by ES for performance
-            # For now, skip re-ranking and use ES HNSW scores directly (they're already very good)
-            # if enable_reranking is not False:
-            #     results = self._rescore_results(query_features, results)
             
             # Apply category filter
             if category_filter:

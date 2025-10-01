@@ -254,7 +254,7 @@ curl "http://localhost:8001/duplicates?threshold=0.95"
 - **`POST /upload`** - Upload image with duplicate detection
   - Parameters: `file`, `check_for_duplicates`, `similarity_threshold`
 - **`POST /search`** - Similarity search using ES HNSW
-  - Parameters: `file`, `k`, `min_score`, `category_filter`, `enable_reranking`
+  - Parameters: `file`, `k`, `min_score`, `category_filter`
 - **`GET /duplicates`** - Find all duplicate images in dataset
   - Parameters: `threshold`, `batch_size`, `max_results`
 
@@ -364,11 +364,11 @@ API_PORT=8001
 # Run all tests
 python -m pytest tests/
 
-# Run specific test
-python tests/demo_quick_test.py
+# Run API tests
+python tests/test_api_endpoints.py
 
-# Comprehensive tests
-python tests/run_comprehensive_tests.py
+# Run security tests
+python tests/test_security_fixes.py
 ```
 
 ## 🚨 Troubleshooting

@@ -264,7 +264,6 @@ async function performSearch() {
     
     // Get advanced options
     const categoryFilter = document.getElementById('categoryFilter')?.value || '';
-    const enableReranking = document.getElementById('enableReranking')?.checked !== false;
     
     // ES HNSW is always enabled - no configuration needed
     
@@ -318,7 +317,6 @@ async function performSearch() {
         if (categoryFilter) {
             formData.append('category_filter', categoryFilter);
         }
-        formData.append('enable_reranking', enableReranking);
         
         // Note: ES HNSW is always used - no additional parameters needed
         

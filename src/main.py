@@ -452,8 +452,7 @@ async def search_similar_images(
     file: UploadFile = File(...),
     k: int = Form(10, description="Number of results to return"),
     min_score: float = Form(0.7, description="Minimum similarity score"),
-    category_filter: Optional[str] = Form(None, description="Filter by category"),
-    enable_reranking: Optional[bool] = Form(True, description="Enable smart re-ranking")
+    category_filter: Optional[str] = Form(None, description="Filter by category")
 ):
     """Search for similar images using ES HNSW."""
     
@@ -483,8 +482,7 @@ async def search_similar_images(
             query_image_path=temp_path,
             k=k,
             min_score=min_score,
-            category_filter=category_filter,
-            enable_reranking=enable_reranking
+            category_filter=category_filter
         )
         
         # Security: Add validated static URLs to results
