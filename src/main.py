@@ -66,6 +66,103 @@ app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
+# Security: Path validation and sanitization functions
+def sanitize_filename(filename: str) -> str:
+    """
+    Sanitize filename to prevent directory traversal attacks.
+    
+    Args:
+        filename: Original filename from user input
+        
+    Returns:
+        Safe filename without path components
+    """
+    import re
+    import hashlib
+    
+    # Remove any directory components (handles both / and \)
+    filename = os.path.basename(filename)
+    
+    # Remove path traversal attempts
+    filename = filename.replace('..', '').replace('/', '').replace('\\', '')
+    
+    # Remove potentially dangerous characters, keep only alphanumeric, dots, dashes, underscores
+    filename = re.sub(r'[^a-zA-Z0-9._-]', '_', filename)
+    
+    # Ensure filename is not empty and doesn't start with a dot (hidden files)
+    if not filename or filename.startswith('.') or len(filename) < 3:
+        # Generate a safe random filename based on hash
+        random_hash = hashlib.md5(str(time.time()).encode()).hexdigest()[:8]
+        filename = f"upload_{random_hash}.jpg"
+    
+    # Limit filename length to prevent issues
+    if len(filename) > 255:
+        name_parts = filename.rsplit('.', 1)
+        if len(name_parts) == 2:
+            filename = name_parts[0][:250] + '.' + name_parts[1]
+        else:
+            filename = filename[:255]
+    
+    logger.debug(f"Sanitized filename: {filename}")
+    return filename
+
+
+def safe_static_url(image_path: Path) -> str:
+    """
+    Generate safe static URL with path validation.
+    Ensures paths are within allowed directories before exposing.
+    
+    Args:
+        image_path: Path to the image file
+        
+    Returns:
+        Safe static URL or error path
+    """
+    try:
+        # Define allowed directories (resolved to absolute paths)
+        allowed_dirs = {
+            'uploads': Path('uploads').resolve(),
+            'dataset': Path('dataset').resolve()
+        }
+        
+        # Resolve the image path to absolute path
+        try:
+            resolved_path = Path(image_path).resolve()
+        except Exception as e:
+            logger.warning(f"Could not resolve path {image_path}: {e}")
+            return f"/error/invalid_path"
+        
+        # Check if resolved path is within any allowed directory
+        for dir_name, allowed_dir in allowed_dirs.items():
+            try:
+                # This will raise ValueError if path is not relative to allowed_dir
+                relative = resolved_path.relative_to(allowed_dir)
+                
+                # Path is within allowed directory - generate safe URL
+                if dir_name == 'uploads':
+                    return f"/uploads/{resolved_path.name}"
+                else:  # dataset
+                    # Use path relative to project root
+                    try:
+                        rel_to_cwd = resolved_path.relative_to(Path.cwd())
+                        return f"/{rel_to_cwd}"
+                    except ValueError:
+                        # Fallback to just filename
+                        return f"/dataset/{resolved_path.name}"
+                        
+            except ValueError:
+                # Path is not relative to this allowed directory, try next
+                continue
+        
+        # Path not in any allowed directory - security issue!
+        logger.warning(f"Security: Path outside allowed directories: {image_path}")
+        return f"/error/unauthorized_path"
+        
+    except Exception as e:
+        logger.error(f"Error generating safe static URL for {image_path}: {e}")
+        return f"/error/path_error"
+
+
 def extract_image_metadata(file_path: Path) -> Dict[str, Any]:
     """Extract metadata from image file for quality scoring."""
     metadata = {}
@@ -287,7 +384,9 @@ async def upload_image(
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
 
-    temp_path = upload_dir / f"upload_{file.filename}"
+    # Security: Sanitize filename to prevent directory traversal
+    safe_filename = sanitize_filename(file.filename)
+    temp_path = upload_dir / safe_filename
     
     try:
         # Save uploaded file
@@ -353,7 +452,9 @@ async def search_similar_images(
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
 
-    temp_path = upload_dir / f"query_{file.filename}"
+    # Security: Sanitize filename to prevent directory traversal
+    safe_filename = sanitize_filename(file.filename)
+    temp_path = upload_dir / f"query_{safe_filename}"
     
     try:
         # Save query file
@@ -378,16 +479,10 @@ async def search_similar_images(
             enable_reranking=enable_reranking
         )
         
-        # Add static URLs to results
+        # Security: Add validated static URLs to results
         for result in results:
             image_path = Path(result['image_path'])
-            if 'uploads' in str(image_path):
-                result['static_url'] = f"/uploads/{image_path.name}"
-            elif 'dataset' in str(image_path):
-                rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
-                result['static_url'] = f"/{rel_path}"
-            else:
-                result['static_url'] = f"/uploads/{image_path.name}"
+            result['static_url'] = safe_static_url(image_path)
         
         # Get current index information
         current_index = search_engine.vector_store.index_name
@@ -454,7 +549,7 @@ async def find_duplicates(
             max_results=max_results
         )
         
-        # Add static URLs to results
+        # Security: Add validated static URLs to results
         for group in duplicates:
             for item in group:
                 try:
@@ -464,13 +559,7 @@ async def find_duplicates(
                         continue
                     
                     image_path = Path(item['image_path'])
-                    if 'uploads' in str(image_path):
-                        item['static_url'] = f"/uploads/{image_path.name}"
-                    elif 'dataset' in str(image_path):
-                        rel_path = image_path.relative_to(Path.cwd()) if image_path.is_absolute() else image_path
-                        item['static_url'] = f"/{rel_path}"
-                    else:
-                        item['static_url'] = f"/uploads/{image_path.name}"
+                    item['static_url'] = safe_static_url(image_path)
                         
                 except Exception as url_error:
                     logger.error(f"Error processing static URL: {url_error}")

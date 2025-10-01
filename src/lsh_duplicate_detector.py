@@ -233,6 +233,36 @@ class LSHDuplicateDetector:
             candidates = candidates[:self.config.max_candidates]
         
         return candidates
+    
+    def get_lsh_candidates(self, features: List[float], max_candidates: int = None) -> List[str]:
+        """
+        Get LSH candidates without a specific document ID (for new queries).
+        This is an API-compatible wrapper used by similarity_search.py and main.py.
+        
+        Args:
+            features: Feature vector for similarity search
+            max_candidates: Maximum number of candidates to return (overrides config)
+            
+        Returns:
+            List of candidate document IDs
+        """
+        if self.lsh_index is None:
+            # Auto-build index if not available
+            logger.info("LSH index not built, building now...")
+            self.build_lsh_index()
+        
+        # Convert features to MinHash
+        query_minhash = self._features_to_minhash(features)
+        
+        # Query LSH index for candidates
+        candidates = self.lsh_index.query(query_minhash)
+        
+        # Apply limit
+        limit = max_candidates if max_candidates else self.config.max_candidates
+        if len(candidates) > limit:
+            candidates = candidates[:limit]
+        
+        return candidates
 
     def verify_candidates_exact(self, query_features: List[float], 
                               candidates: List[str]) -> List[Dict[str, Any]]:

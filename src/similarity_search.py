@@ -153,10 +153,10 @@ class CleanSimilaritySearchEngine:
                         logger.info(f"⚠️  Found {len(high_similarity)} potential duplicates")
                         return None  # Don't add duplicate
             
-            # Add to vector store
-            image_id = self.vector_store.add_features(
+            # Add to vector store (using correct method name)
+            image_id = self.vector_store.add_image_features(
                 image_path=str(image_path),
-                features=features,
+                features=np.array(features) if not isinstance(features, np.ndarray) else features,
                 metadata=metadata or {}
             )
             
@@ -375,29 +375,33 @@ class CleanSimilaritySearchEngine:
         try:
             logger.info(f"🔍 Finding duplicates with threshold {threshold}")
             
-            # Use LSH duplicate detector
-            duplicate_groups = self.lsh_detector.find_all_duplicate_groups_chunked(
+            # Use LSH duplicate detector (using the correct method name)
+            # find_duplicates_lsh returns List[List[Dict]] where each inner list is a duplicate group
+            duplicate_groups = self.lsh_detector.find_duplicates_lsh(
                 threshold=threshold,
-                chunk_size=batch_size
+                batch_size=batch_size,
+                max_results_per_image=max_results
             )
             
-            # Format results for API
+            # Format results for API - convert from list of lists to structured format
             formatted_groups = []
             total_found = 0
             
             for group in duplicate_groups:
                 if max_results and total_found >= max_results:
                     break
-                    
-                formatted_group = {
-                    'group_id': f"group_{total_found + 1}",
-                    'count': len(group['duplicates']),
-                    'representative': group.get('representative', {}),
-                    'duplicates': group['duplicates'][:max_results] if max_results else group['duplicates'],
-                    'avg_similarity': group.get('avg_similarity', threshold)
-                }
-                formatted_groups.append(formatted_group)
-                total_found += 1
+                
+                # Group is already a list of dicts with image info
+                if len(group) >= 2:  # Must have at least 2 images to be duplicates
+                    formatted_group = {
+                        'group_id': f"group_{total_found + 1}",
+                        'count': len(group),
+                        'representative': group[0] if group else {},  # First image as representative
+                        'duplicates': group[1:],  # Rest are duplicates
+                        'avg_similarity': sum(item.get('score', threshold) for item in group) / len(group)
+                    }
+                    formatted_groups.append(formatted_group)
+                    total_found += 1
             
             logger.info(f"✅ Found {len(formatted_groups)} duplicate groups")
             return formatted_groups
