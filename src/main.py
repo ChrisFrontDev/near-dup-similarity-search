@@ -89,6 +89,18 @@ def sanitize_filename(filename: str) -> str:
     # Remove potentially dangerous characters, keep only alphanumeric, dots, dashes, underscores
     filename = re.sub(r'[^a-zA-Z0-9._-]', '_', filename)
     
+    # Check for Windows reserved names (case-insensitive)
+    windows_reserved = ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 
+                       'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 
+                       'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9']
+    
+    name_without_ext = filename.rsplit('.', 1)[0] if '.' in filename else filename
+    if name_without_ext.upper() in windows_reserved:
+        # Generate a safe random filename based on hash
+        random_hash = hashlib.md5(str(time.time()).encode()).hexdigest()[:8]
+        ext = filename.rsplit('.', 1)[1] if '.' in filename else 'jpg'
+        filename = f"upload_{random_hash}.{ext}"
+    
     # Ensure filename is not empty and doesn't start with a dot (hidden files)
     if not filename or filename.startswith('.') or len(filename) < 3:
         # Generate a safe random filename based on hash
