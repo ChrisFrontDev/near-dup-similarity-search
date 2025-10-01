@@ -136,24 +136,6 @@ def test_model_endpoints(base_url):
         print_test(f"GET /models - Error: {e}", "fail")
         failed += 1
     
-    # Test /models/preview
-    try:
-        response = requests.get(f"{base_url}/models/preview", params={"index_name": "test_dinov2_large"})
-        if response.status_code == 200:
-            data = response.json()
-            print_test(f"GET /models/preview - Model preview (dimension: {data.get('total_dimension')})", "pass")
-            passed += 1
-        elif response.status_code == 400:
-            # Expected if pattern doesn't match
-            print_test("GET /models/preview - Correctly validates index name", "pass")
-            passed += 1
-        else:
-            print_test(f"GET /models/preview - Status {response.status_code}", "fail")
-            failed += 1
-    except Exception as e:
-        print_test(f"GET /models/preview - Error: {e}", "fail")
-        failed += 1
-    
     print(f"\n{Colors.BOLD}Model Endpoints: {passed} passed, {failed} failed{Colors.END}")
     return failed == 0
 

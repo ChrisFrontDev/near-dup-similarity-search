@@ -1014,12 +1014,6 @@ function initializeIndexManagement() {
     
     // Initialize model selection event handlers
     initializeModelSelection();
-    
-    // Add real-time model config preview
-    const newIndexNameInput = document.getElementById('newIndexName');
-    if (newIndexNameInput) {
-        newIndexNameInput.addEventListener('input', previewModelConfigForIndex);
-    }
 }
 
 // Show index selector dropdown (for header)
@@ -1096,83 +1090,6 @@ async function loadAvailableIndexes(showMessage = false) {
     }
 }
 
-// Preview model configuration for index name
-async function previewModelConfigForIndex() {
-    const nameInput = document.getElementById('newIndexName');
-    const indexName = nameInput?.value.trim();
-    
-    // Clear preview if no name
-    if (!indexName) {
-        clearModelConfigPreview();
-        return;
-    }
-    
-    try {
-        const response = await fetch(`/models/preview?index_name=${encodeURIComponent(indexName)}`);
-        const preview = await response.json();
-        
-        if (response.ok) {
-            displayModelConfigPreview(preview);
-        } else {
-            clearModelConfigPreview();
-        }
-    } catch (error) {
-        console.error('Error previewing model config:', error);
-        clearModelConfigPreview();
-    }
-}
-
-// Display model configuration preview
-function displayModelConfigPreview(preview) {
-    let previewContainer = document.getElementById('modelConfigPreview');
-    
-    // Create preview container if it doesn't exist
-    if (!previewContainer) {
-        previewContainer = document.createElement('div');
-        previewContainer.id = 'modelConfigPreview';
-        previewContainer.className = 'mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg';
-        
-        // Insert after the index name input
-        const nameInput = document.getElementById('newIndexName');
-        if (nameInput && nameInput.parentNode) {
-            nameInput.parentNode.appendChild(previewContainer);
-        }
-    }
-    
-    // Build preview content
-    const modelList = preview.model_details.map(model => 
-        `<span class="inline-block bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs mr-1 mb-1">
-            ${model.key} (${model.feature_dim}D)
-        </span>`
-    ).join('');
-    
-    previewContainer.innerHTML = `
-        <div class="text-sm">
-            <div class="font-medium text-blue-800 mb-2">
-                <i class="fas fa-preview mr-1"></i>
-                Model Configuration Preview
-            </div>
-            <div class="mb-2">
-                <strong>Models:</strong> ${modelList}
-            </div>
-            <div class="grid grid-cols-2 gap-2 text-xs text-blue-700">
-                <div><strong>Total Dimension:</strong> ${preview.total_dimension}D</div>
-                <div><strong>Fusion:</strong> ${preview.fusion_method}</div>
-            </div>
-            <div class="mt-2 text-xs text-blue-600 italic">
-                ${preview.recommendation}
-            </div>
-        </div>
-    `;
-}
-
-// Clear model configuration preview
-function clearModelConfigPreview() {
-    const previewContainer = document.getElementById('modelConfigPreview');
-    if (previewContainer) {
-        previewContainer.remove();
-    }
-}
 
 // Update index displays
 function updateIndexDisplays() {

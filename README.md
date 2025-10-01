@@ -265,8 +265,6 @@ curl "http://localhost:8001/duplicates?threshold=0.95"
 ### 🤖 Models
 - **`GET /models`** - List all available AI models
   - Returns: DINOv2, CLIP, SigLIP, EVA-02 models with dimensions
-- **`GET /models/preview?index_name=...`** - Preview model configuration
-  - Returns: suggested models based on index name pattern
 
 ### 🗂️ Index Management
 - **`GET /indexes`** - List all available indexes

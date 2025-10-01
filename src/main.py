@@ -676,68 +676,6 @@ async def get_models_api():
         raise HTTPException(status_code=500, detail=f"Error listing models: {str(e)}")
 
 
-@app.get("/models/preview")
-async def get_model_preview(index_name: str = Query(...)):
-    """Preview model configuration for a given index name."""
-    try:
-        from .model_factory import list_available_models, calculate_feature_dimension
-        
-        # Try to infer from index name - NO FALLBACK
-        preview_models = []
-        index_lower = index_name.lower()
-        
-        if "dinov2-small" in index_lower or "small" in index_lower:
-            preview_models = ["dinov2-small"]
-        elif "dinov2-large" in index_lower or "large" in index_lower:
-            preview_models = ["dinov2-large"]
-        elif "dinov2-giant" in index_lower or "giant" in index_lower:
-            preview_models = ["dinov2-giant"]
-        elif "dinov2-base" in index_lower or "dinov2_base" in index_lower:
-            preview_models = ["dinov2-base"]
-        elif "clip-large" in index_lower:
-            preview_models = ["clip-large"]
-        elif "clip" in index_lower:
-            preview_models = ["clip-base"]
-        elif "siglip-so400m" in index_lower or "so400m" in index_lower:
-            preview_models = ["siglip-so400m"]
-        elif "siglip" in index_lower:
-            preview_models = ["siglip-base"]
-        elif "eva02" in index_lower or "eva" in index_lower:
-            preview_models = ["eva02-large"]
-        
-        # NO FALLBACK - if no pattern matches, return empty preview
-        if not preview_models:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Cannot suggest model configuration for '{index_name}'. Use a descriptive name like 'my_dinov2_large_index' or 'clip_portraits'."
-            )
-        
-        models = list_available_models()
-        model_details = []
-        for model_key in preview_models:
-            if model_key in models:
-                config = models[model_key]
-                model_details.append({
-                    "key": model_key,
-                    "feature_dim": config.feature_dim,
-                    "type": config.model_type,
-                    "description": config.description
-                })
-        
-        total_dimension = calculate_feature_dimension(preview_models)
-        
-        return {
-            "model_details": model_details,
-            "total_dimension": total_dimension,
-            "fusion_method": "single" if len(preview_models) == 1 else "weighted_concat",
-            "recommendation": f"Suggested '{preview_models[0]}' based on '{index_name}' name pattern"
-        }
-        
-    except Exception as e:
-        logger.error(f"Error generating model preview: {e}")
-        raise HTTPException(status_code=500, detail=f"Error generating preview: {str(e)}")
-
-
 @app.post("/indexes/create")
 async def create_index(
     index_name: str = Form(...),
