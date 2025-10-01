@@ -12,6 +12,7 @@ from datetime import datetime
 
 from .elasticsearch_utils import ElasticsearchVectorStore
 from .config import settings
+from .es_client_factory import create_elasticsearch_client
 
 logger = logging.getLogger(__name__)
 
@@ -42,27 +43,13 @@ class ESIndexManager:
         self.load_config()
     
     def _create_es_client(self):
-        """Create and return Elasticsearch client."""
-        from elasticsearch import Elasticsearch
-        
-        # Build connection URL
-        if self.username and self.password:
-            es_url = f"http://{self.username}:{self.password}@{self.host}:{self.port}"
-        else:
-            es_url = f"http://{self.host}:{self.port}"
-        
-        es = Elasticsearch(
-            [es_url],
-            verify_certs=False,
-            ssl_show_warn=False,
-            maxsize=50,
-            max_retries=3,
-            retry_on_timeout=True,
-            timeout=45
+        """Create and return Elasticsearch client using centralized factory."""
+        return create_elasticsearch_client(
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            password=self.password
         )
-        
-        logger.info(f"Connected to Elasticsearch at {self.host}:{self.port}")
-        return es
     
     def load_config(self):
         """Load index configuration from file."""

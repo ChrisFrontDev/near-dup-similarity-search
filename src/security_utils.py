@@ -12,11 +12,9 @@ from typing import Dict, Any
 
 from fastapi import UploadFile, HTTPException
 
-logger = logging.getLogger(__name__)
+from .config import settings
 
-# Security constants
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
-ALLOWED_IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp'}
+logger = logging.getLogger(__name__)
 
 
 async def validate_uploaded_file(file: UploadFile, purpose: str = "upload") -> bytes:
@@ -38,10 +36,11 @@ async def validate_uploaded_file(file: UploadFile, purpose: str = "upload") -> b
     file_size = len(file_content)
     
     # Validate file size
-    if file_size > MAX_FILE_SIZE:
+    max_size = settings.max_upload_size_bytes
+    if file_size > max_size:
         raise HTTPException(
             status_code=413, 
-            detail=f"File too large. Maximum size is {MAX_FILE_SIZE / (1024*1024):.1f}MB, got {file_size / (1024*1024):.1f}MB"
+            detail=f"File too large. Maximum size is {settings.max_upload_size_mb}MB, got {file_size / (1024*1024):.1f}MB"
         )
     
     if file_size == 0:
@@ -49,10 +48,11 @@ async def validate_uploaded_file(file: UploadFile, purpose: str = "upload") -> b
     
     # Validate file type by extension
     file_ext = Path(file.filename).suffix.lower()
-    if file_ext not in ALLOWED_IMAGE_EXTENSIONS:
+    allowed_extensions = set(settings.allowed_extensions)
+    if file_ext not in allowed_extensions:
         raise HTTPException(
             status_code=400, 
-            detail=f"Invalid file type. Allowed types: {', '.join(ALLOWED_IMAGE_EXTENSIONS)}"
+            detail=f"Invalid file type. Allowed types: {', '.join(settings.allowed_extensions)}"
         )
     
     logger.debug(f"Validated {purpose} file: {file.filename} ({file_size} bytes)")

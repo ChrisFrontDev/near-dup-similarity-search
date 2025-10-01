@@ -8,6 +8,7 @@ from elasticsearch.helpers import streaming_bulk
 import numpy as np
 
 from .config import settings
+from .es_client_factory import create_elasticsearch_client, verify_elasticsearch_connection
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ class ElasticsearchVectorStore:
     """Elasticsearch wrapper for storing and searching image feature vectors."""
     
     def __init__(self, 
-                 index_name: str,  # Required! No defaults
+                 index_name: str,
                  host: str = None,
                  port: int = None,
                  username: str = None,
@@ -24,52 +25,24 @@ class ElasticsearchVectorStore:
         """Initialize Elasticsearch connection.
         
         Args:
-            index_name: Index name for storing vectors (required, must be explicit)
-            host: Elasticsearch host (default: localhost)
-            port: Elasticsearch port (default: 9200)
-            username: Authentication username (optional)
-            password: Authentication password (optional)
+            index_name: Index name for storing vectors (required)
+            host: Elasticsearch host (defaults to settings)
+            port: Elasticsearch port (defaults to settings)
+            username: Authentication username (defaults to settings)
+            password: Authentication password (defaults to settings)
         """
-        self.host = host or settings.elasticsearch_host
-        self.port = port or settings.elasticsearch_port
-        self.username = username or settings.elasticsearch_username
-        self.password = password or settings.elasticsearch_password
         self.index_name = index_name
         
-        # Build connection URL
-        if self.username and self.password:
-            # With authentication
-            es_url = f"http://{self.username}:{self.password}@{self.host}:{self.port}"
-        else:
-            # Without authentication
-            es_url = f"http://{self.host}:{self.port}"
-        
-        self.es = Elasticsearch(
-            [es_url],
-            verify_certs=False,
-            ssl_show_warn=False,
-            # High-performance connection pool
-            maxsize=50,  # Larger connection pool for better concurrency
-            max_retries=3,
-            retry_on_timeout=True,
-            timeout=45,  # Longer timeout for complex vector queries
-            # Performance optimizations
-            http_compress=True,  # Enable HTTP compression (30% bandwidth savings)
-            sniff_on_start=False,  # Disable node discovery for single node
-            sniff_on_connection_fail=False,
-            sniff_timeout=0.1
+        # Create Elasticsearch client using centralized factory
+        self.es = create_elasticsearch_client(
+            host=host,
+            port=port,
+            username=username,
+            password=password
         )
         
-        logger.info(f"Connected to Elasticsearch at {self.host}:{self.port}")
-        
         # Verify connection
-        try:
-            # Use cluster health as a more reliable connection test
-            health = self.es.cluster.health()
-            logger.info(f"Elasticsearch cluster status: {health.get('status', 'unknown')}")
-        except Exception as e:
-            logger.error(f"Failed to connect to Elasticsearch: {str(e)}")
-            raise ConnectionError(f"Could not connect to Elasticsearch: {str(e)}")
+        verify_elasticsearch_connection(self.es)
     
     def create_index(self, feature_dimension: int, delete_if_exists: bool = False):
         """Create the index for storing image vectors.

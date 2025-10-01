@@ -176,17 +176,11 @@ function initializeAdvancedSearchOptions() {
         });
     }
     
-    // ES HNSW is always enabled - no controls needed
-}
-
-function initializeLSHControls() {
-    // ES HNSW is always enabled - no controls needed
-    // Function kept for backwards compatibility but does nothing
+    // ES HNSW is always enabled - no additional controls needed
 }
 
 async function checkLSHAvailability() {
-    // ES HNSW is always enabled - no need to check
-    // Function kept for backwards compatibility but does nothing
+    // Check ES HNSW availability and display status
     const lshStatus = document.getElementById('lshStatus');
     const lshStatusText = document.getElementById('lshStatusText');
     

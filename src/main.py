@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 import shutil
 
-from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form
+from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form, Request
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,29 +25,61 @@ from .security_utils import (
     safe_static_url,
     extract_image_metadata
 )
+from .exceptions import (
+    SimilaritySearchError,
+    IndexNotFoundError,
+    FeatureExtractionError,
+    VectorSearchError,
+    get_http_status_code
+)
+from .health_checks import get_comprehensive_health_check
 
-# Setup logging FIRST
+# Setup logging with centralized configuration
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=getattr(logging, settings.log_level.upper()),
+    format=settings.log_format
 )
 logger = logging.getLogger(__name__)
 
-# Initialize FastAPI
+# Initialize FastAPI with configuration
 app = FastAPI(
-    title="Near-Duplicate Image Search",
+    title=settings.api_title,
     description="High-performance image similarity search using Elasticsearch native HNSW",
-    version="3.0.0"
+    version=settings.api_version
 )
 
-# CORS middleware
+# CORS middleware with secure configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=settings.cors_origins,
+    allow_credentials=settings.cors_allow_credentials,
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
 )
+
+# Global exception handler for custom exceptions
+@app.exception_handler(SimilaritySearchError)
+async def similarity_search_exception_handler(request: Request, exc: SimilaritySearchError):
+    """Handle custom similarity search exceptions."""
+    status_code = get_http_status_code(exc)
+    logger.error(
+        "Application error occurred",
+        extra={
+            "error_type": type(exc).__name__,
+            "error_message": exc.message,
+            "status_code": status_code,
+            "path": request.url.path,
+            "details": exc.details
+        }
+    )
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": type(exc).__name__,
+            "message": exc.message,
+            "details": exc.details
+        }
+    )
 
 # Global variables
 search_engine: Optional[SimilaritySearchEngine] = None
@@ -64,89 +96,189 @@ app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
+def validate_index_configuration(index_manager: ESIndexManager) -> str:
+    """
+    Validate that a current index is configured.
+    
+    Args:
+        index_manager: The index manager instance
+        
+    Returns:
+        The current index name
+        
+    Raises:
+        ConfigurationError: If no index is configured
+    """
+    from .exceptions import ConfigurationError
+    
+    current_index = index_manager.current_index
+    if not current_index:
+        logger.error(
+            "No current index configured",
+            extra={
+                "elasticsearch_url": f"http://{settings.elasticsearch_host}:{settings.elasticsearch_port}",
+                "api_port": settings.api_port
+            }
+        )
+        raise ConfigurationError(
+            "No current index configured. Please create an index via the Web UI or API.",
+            details={
+                "setup_url": f"http://localhost:{settings.api_port}",
+                "elasticsearch_url": f"http://{settings.elasticsearch_host}:{settings.elasticsearch_port}"
+            }
+        )
+    
+    return current_index
+
+
+def validate_model_mapping(current_index: str) -> List[str]:
+    """
+    Validate that the current index has proper model configuration.
+    
+    Args:
+        current_index: The index name to validate
+        
+    Returns:
+        List of model configurations
+        
+    Raises:
+        ConfigurationError: If model mapping is missing
+    """
+    from .exceptions import ConfigurationError
+    
+    _mapping_manager.reload_from_file()
+    
+    if not _mapping_manager.has_mapping(current_index):
+        all_mappings = _mapping_manager.get_all_mappings()
+        logger.error(
+            "Index has no model configuration",
+            extra={
+                "index": current_index,
+                "available_mappings": list(all_mappings.keys())
+            }
+        )
+        raise ConfigurationError(
+            f"Index '{current_index}' has no model configuration",
+            details={
+                "index": current_index,
+                "available_indexes": list(all_mappings.keys())
+            }
+        )
+    
+    model_configs = _mapping_manager.get_mapping(current_index)
+    logger.info(
+        "Model configuration validated",
+        extra={"index": current_index, "models": model_configs}
+    )
+    return model_configs
+
+
+def verify_elasticsearch_connection(index_manager: ESIndexManager, current_index: str) -> None:
+    """
+    Verify Elasticsearch connection and index existence.
+    
+    Args:
+        index_manager: The index manager instance
+        current_index: The index name to check
+        
+    Raises:
+        ConnectionError: If cannot connect to Elasticsearch
+        IndexNotFoundError: If index doesn't exist
+    """
+    from .exceptions import ConnectionError as ConnError, IndexNotFoundError
+    
+    try:
+        index_exists = index_manager.es.indices.exists(index=current_index)
+    except Exception as es_error:
+        logger.error(
+            "Cannot connect to Elasticsearch",
+            extra={
+                "host": settings.elasticsearch_host,
+                "port": settings.elasticsearch_port,
+                "error": str(es_error)
+            }
+        )
+        raise ConnError(
+            "Cannot connect to Elasticsearch",
+            details={
+                "host": settings.elasticsearch_host,
+                "port": settings.elasticsearch_port
+            }
+        )
+    
+    if not index_exists:
+        logger.error(
+            "Index does not exist in Elasticsearch",
+            extra={"index": current_index}
+        )
+        raise IndexNotFoundError(
+            f"Index '{current_index}' does not exist",
+            details={"index": current_index}
+        )
+    
+    logger.info("Elasticsearch connection verified", extra={"index": current_index})
+
+
+def initialize_search_engine_instance(current_index: str, model_configs: List[str]) -> SimilaritySearchEngine:
+    """
+    Initialize the search engine instance.
+    
+    Args:
+        current_index: The index name
+        model_configs: List of model configurations
+        
+    Returns:
+        Initialized SimilaritySearchEngine
+    """
+    config = SearchConfig(
+        model_configs=model_configs,
+        cache_results=settings.cache_enabled
+    )
+    
+    engine = SimilaritySearchEngine(
+        es_index=current_index,
+        search_config=config,
+        device=settings.device
+    )
+    
+    logger.info("Search engine initialized successfully")
+    return engine
+
+
 @app.on_event("startup")
 async def startup_event():
-    """Initialize the CLEAN search engine on startup."""
+    """Initialize the search engine on startup."""
     global search_engine, index_manager
     
-    logger.info("🚀 Initializing Search Engine")
+    logger.info("Initializing search engine", extra={"version": settings.api_version})
     
     try:
         # Initialize index manager
         index_manager = ESIndexManager()
-        logger.info("✅ Index manager initialized")
+        logger.info("Index manager initialized")
         
-        # Get current index - NO FALLBACKS!
-        current_index = index_manager.current_index
-        if not current_index:
-            error_msg = "❌ CRITICAL: No current index configured!"
-            logger.error(error_msg)
-            logger.error("💡 First-time setup required. Please create an index:")
-            logger.error(f"   1. Ensure Elasticsearch is running: http://{settings.elasticsearch_host}:{settings.elasticsearch_port}")
-            logger.error(f"   2. Create config/index_config.json with:")
-            logger.error(f'      {{"current_index": "eva02_default_v1", "last_updated": "..."}}')
-            logger.error(f"   3. Start server and create index via Web UI at http://localhost:{settings.api_port}")
-            logger.error(f"   4. Or use API: POST /indexes/create")
-            raise ValueError(error_msg)
-            
-        # Validate that the current index has proper model configuration
-        _mapping_manager.reload_from_file()  # Ensure latest mappings are loaded
-        
-        if not _mapping_manager.has_mapping(current_index):
-            error_msg = f"❌ CRITICAL: Index '{current_index}' has no model configuration!"
-            logger.error(error_msg)
-            all_mappings = _mapping_manager.get_all_mappings()
-            if all_mappings:
-                logger.error(f"📋 Available configured indexes: {list(all_mappings.keys())}")
-                logger.error(f"💡 Option 1: Switch to existing index in config/index_config.json")
-            else:
-                logger.error("📋 No model mappings found in config/index_model_mappings.json")
-                logger.error(f"💡 Add mapping to config/index_model_mappings.json:")
-                logger.error(f'   {{"{current_index}": ["eva02-large"]}}')
-            logger.error(f"💡 Option 2: Create new index via Web UI with proper model selection")
-            raise ValueError(error_msg)
-        
-        # Get model configuration for the current index
-        model_configs = _mapping_manager.get_mapping(current_index)
-        logger.info(f"✅ Using models for index '{current_index}': {model_configs}")
-        
-        # Check Elasticsearch connection and index existence
-        try:
-            index_exists = index_manager.es.indices.exists(index=current_index)
-        except Exception as es_error:
-            error_msg = f"❌ CRITICAL: Cannot connect to Elasticsearch: {es_error}"
-            logger.error(error_msg)
-            logger.error(f"💡 Please ensure Elasticsearch is running on {settings.elasticsearch_host}:{settings.elasticsearch_port}")
-            raise RuntimeError(error_msg)
-        
-        if not index_exists:
-            error_msg = f"❌ CRITICAL: Index '{current_index}' does not exist in Elasticsearch!"
-            logger.error(error_msg)
-            logger.error(f"💡 Please create the index using one of these methods:")
-            logger.error(f"   1. Web UI: Go to http://localhost:{settings.api_port} → Index Management → Create New Index")
-            logger.error(f"   2. API: POST /indexes/create with index_name='{current_index}' and model_configs={model_configs}")
-            logger.error(f"   3. CLI: python -m src.elasticsearch_index_manager create --index {current_index} --dimension 1024")
-            raise ValueError(error_msg)
-        
-        logger.info(f"✅ Index '{current_index}' exists and is ready")
-        
-        # Create search config with explicit models
-        config = SearchConfig(
-            model_configs=model_configs,
-            cache_results=True
-        )
+        # Validate configuration
+        current_index = validate_index_configuration(index_manager)
+        model_configs = validate_model_mapping(current_index)
+        verify_elasticsearch_connection(index_manager, current_index)
         
         # Initialize search engine
-        search_engine = SimilaritySearchEngine(
-            es_index=current_index,
-            search_config=config,
-            device=settings.device
+        search_engine = initialize_search_engine_instance(current_index, model_configs)
+        
+        logger.info(
+            "Application startup complete",
+            extra={
+                "index": current_index,
+                "models": model_configs,
+                "device": settings.device
+            }
         )
         
-        logger.info("🎉 Search Engine initialized successfully")
-        
     except Exception as e:
-        logger.error(f"Failed to initialize CLEAN search engine: {e}")
+        logger.exception(
+            "Failed to initialize search engine",
+            extra={"error_type": type(e).__name__}
+        )
         raise
 
 
@@ -165,74 +297,26 @@ async def health_check():
 @app.get("/health/status")
 async def health_status():
     """Comprehensive health check endpoint with performance metrics."""
-    health_status = {
-        "status": "healthy",
-        "engine_type": "ES_HNSW", 
-        "uses_hnsw": True,
-        "performance_level": "MAXIMUM",
-        "timestamp": time.time()
-    }
-    
-    # Check search engine health
-    if search_engine is None:
-        health_status["status"] = "unhealthy"
-        health_status["search_engine"] = "not_initialized"
-        return health_status
-    else:
-        health_status["search_engine"] = "initialized"
-    
-    # Check index manager health
-    if index_manager is None:
-        health_status["status"] = "unhealthy"
-        health_status["index_manager"] = "not_initialized"
-        return health_status
-    else:
-        health_status["index_manager"] = "initialized"
-        health_status["current_index"] = index_manager.current_index
-    
-    # Check Elasticsearch health
     try:
-        if hasattr(search_engine, 'vector_store') and search_engine.vector_store:
-            es_health = search_engine.vector_store.es.cluster.health()
-            health_status["elasticsearch"] = {
-                "status": es_health.get("status", "unknown"),
-                "cluster_name": es_health.get("cluster_name", "unknown"),
-                "number_of_nodes": es_health.get("number_of_nodes", 0)
-            }
-        else:
-            health_status["status"] = "unhealthy"
-            health_status["elasticsearch"] = "not_connected"
+        health = get_comprehensive_health_check(
+            search_engine=search_engine,
+            index_manager=index_manager
+        )
+        
+        # Add additional metadata
+        health["engine_type"] = "ES_HNSW"
+        health["uses_hnsw"] = True
+        health["performance_level"] = "MAXIMUM"
+        
+        return health
+        
     except Exception as e:
-        health_status["status"] = "unhealthy"
-        health_status["elasticsearch"] = f"error: {str(e)}"
-    
-    # Check model configuration health
-    try:
-        if hasattr(search_engine, 'feature_extractor'):
-            model_info = search_engine.feature_extractor.get_model_info()
-            health_status["models"] = {
-                "loaded": model_info.get("models", []),
-                "total_dimension": model_info.get("total_dimension", 0)
-            }
-        else:
-            health_status["status"] = "unhealthy"
-            health_status["models"] = "no_feature_extractor"
-    except Exception as e:
-        health_status["status"] = "unhealthy"
-        health_status["models"] = f"error: {str(e)}"
-    
-    # Get performance metrics (memory, disk, etc.)
-    try:
-        if hasattr(search_engine, 'vector_store') and search_engine.vector_store:
-            performance_metrics = search_engine.vector_store.get_performance_metrics()
-            if "error" not in performance_metrics:
-                health_status["performance_metrics"] = performance_metrics
-            else:
-                logger.warning(f"Could not get performance metrics: {performance_metrics.get('error')}")
-    except Exception as e:
-        logger.warning(f"Error getting performance metrics: {e}")
-    
-    return health_status
+        logger.exception("Error performing health check")
+        return {
+            "status": "error",
+            "error": str(e),
+            "timestamp": time.time()
+        }
 
 
 @app.post("/upload")
@@ -342,17 +426,38 @@ async def search_similar_images(
         raise HTTPException(status_code=500, detail=f"Failed to save query file: {e}")
 
     try:
-        # Extract query image metadata for scoring
+        # Extract query image metadata
         query_metadata = extract_image_metadata(temp_path)
-        logger.info(f"Query image metadata: {query_metadata}")
+        logger.info(
+            "Processing search query",
+            extra={
+                "filename": file.filename,
+                "k": k,
+                "min_score": min_score,
+                "metadata": query_metadata
+            }
+        )
         
         # Search using ES HNSW
-        results = search_engine.search_similar(
-            query_image_path=temp_path,
-            k=k,
-            min_score=min_score,
-            category_filter=category_filter
-        )
+        try:
+            results = search_engine.search_similar(
+                query_image_path=temp_path,
+                k=k,
+                min_score=min_score,
+                category_filter=category_filter
+            )
+        except Exception as search_error:
+            logger.error(
+                "Vector search failed",
+                extra={
+                    "filename": file.filename,
+                    "error": str(search_error)
+                }
+            )
+            raise VectorSearchError(
+                "Failed to perform similarity search",
+                details={"filename": file.filename}
+            )
         
         # Security: Add validated static URLs to results
         for result in results:
@@ -380,13 +485,22 @@ async def search_similar_images(
         except Exception:
             dataset_size = 'unknown'
         
+        logger.info(
+            "Search completed successfully",
+            extra={
+                "filename": file.filename,
+                "results_count": len(results),
+                "search_type": search_type
+            }
+        )
+        
         return {
             "query_file": file.filename,
             "results_count": len(results),
             "results": results,
             "search_type": search_type,
             "features_used": features_used,
-            "similarity_metric": "cosine",  # Always cosine similarity
+            "similarity_metric": "cosine",
             "k_limit": k,
             "min_score": min_score,
             "search_method": "es_hnsw",
@@ -395,9 +509,26 @@ async def search_similar_images(
             "engine_type": "ES_HNSW"
         }
 
+    except FeatureExtractionError as e:
+        logger.error(
+            "Feature extraction failed",
+            extra={"filename": file.filename, "error": str(e)}
+        )
+        raise HTTPException(
+            status_code=422,
+            detail="Unable to extract features from image. Please ensure it's a valid image file."
+        )
+    except VectorSearchError:
+        raise  # Already logged
     except Exception as e:
-        logger.error(f"Error in search for {file.filename}: {e}")
-        raise HTTPException(status_code=500, detail=f"Search failed: {e}")
+        logger.exception(
+            "Unexpected error during search",
+            extra={"filename": file.filename}
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected error occurred during search"
+        )
     finally:
         if temp_path.exists():
             temp_path.unlink()
