@@ -657,65 +657,6 @@ async def clear_search_cache():
         raise HTTPException(status_code=500, detail=f"Error clearing cache: {str(e)}")
 
 
-@app.get("/performance-guide")
-async def get_performance_guide():
-    """Get performance information and recommendations."""
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
-    
-    try:
-        stats = search_engine.get_stats()
-        dataset_size = stats.get('dataset_size', 0)
-        
-        # CLEAN recommendations - always LSH
-        if isinstance(dataset_size, int):
-            if dataset_size >= 30_000_000:
-                performance_level = "🚀 ULTRA-MAXIMUM (30M+ images)"
-                expected_time = "1-5 seconds"
-            elif dataset_size >= 1_000_000:
-                performance_level = "🔥 MAXIMUM (1M+ images)" 
-                expected_time = "0.5-3 seconds"
-            elif dataset_size >= 100_000:
-                performance_level = "⚡ HIGH (100K+ images)"
-                expected_time = "0.2-1 seconds"
-            elif dataset_size >= 10_000:
-                performance_level = "✨ OPTIMIZED (10K+ images)"
-                expected_time = "<1 second"
-            else:
-                performance_level = "📊 STANDARD (small dataset)"
-                expected_time = "<0.5 seconds"
-        else:
-            performance_level = "🚀 MAXIMUM (unknown size)"
-            expected_time = "Optimized"
-        
-        return {
-            "engine_type": "ES_HNSW",
-            "dataset_size": dataset_size,
-            "performance_level": performance_level,
-            "expected_time": expected_time,
-            "uses_hnsw": True,
-            "uses_lsh": False,
-            "recommendations": [
-                "✅ Using Elasticsearch native HNSW for optimal performance",
-                "✅ Direct vector search with automatic index optimization",
-                f"⚡ Expected search time: {expected_time}",
-                "🔧 HNSW indexes automatically maintained",
-                "🚀 Scales efficiently to millions of images"
-            ],
-            "endpoints": {
-                "search": "POST /search",
-                "duplicates": "GET /duplicates", 
-                "stats": "GET /stats",
-                "rebuild": "POST /rebuild-indexes",
-                "clear_cache": "POST /clear-cache"
-            }
-        }
-        
-    except Exception as e:
-        logger.error(f"Error generating performance guide: {e}")
-        raise HTTPException(status_code=500, detail=f"Error generating guide: {str(e)}")
-
-
 @app.get("/models")
 async def get_models_api():
     """HTTP endpoint for listing available models."""

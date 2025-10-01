@@ -261,8 +261,6 @@ curl "http://localhost:8001/duplicates?threshold=0.95"
 ### 📊 Statistics & Monitoring
 - **`GET /stats`** - Search engine statistics
   - Returns: dataset size, engine type, performance level, HNSW stats
-- **`GET /performance-guide`** - Performance recommendations
-  - Returns: expected search times, dataset-specific recommendations
 
 ### 🤖 Models
 - **`GET /models`** - List all available AI models
