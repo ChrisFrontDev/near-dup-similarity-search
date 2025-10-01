@@ -98,16 +98,15 @@ def test_safe_static_url():
     """Test safe static URL generation."""
     print_test("TESTING SAFE STATIC URL GENERATION", "section")
     
-    # Create temporary test directories
-    uploads_dir = Path("uploads").resolve()
+    # Create temporary test directories (matching current app structure)
     dataset_dir = Path("dataset").resolve()
+    uploaded_dir = dataset_dir / "uploaded"
     
     # Ensure directories exist for testing
-    uploads_dir.mkdir(exist_ok=True)
-    dataset_dir.mkdir(exist_ok=True)
+    uploaded_dir.mkdir(parents=True, exist_ok=True)
     
     # Create test files
-    test_upload_file = uploads_dir / "test_upload.jpg"
+    test_upload_file = uploaded_dir / "test_upload.jpg"
     test_dataset_file = dataset_dir / "test_dataset.jpg"
     
     test_upload_file.touch()
@@ -115,11 +114,11 @@ def test_safe_static_url():
     
     tests = [
         # (input_path, should_pass, description)
-        (test_upload_file, True, "Valid uploads file"),
+        (test_upload_file, True, "Valid uploaded file"),
         (test_dataset_file, True, "Valid dataset file"),
         (Path("/etc/passwd"), False, "System file"),
         (Path("../../../sensitive.jpg"), False, "Directory traversal"),
-        (uploads_dir / "new_file.jpg", True, "New file in uploads"),
+        (uploaded_dir / "new_file.jpg", True, "New file in uploaded directory"),
     ]
     
     passed = 0
@@ -154,6 +153,7 @@ def test_safe_static_url():
     # Cleanup
     test_upload_file.unlink(missing_ok=True)
     test_dataset_file.unlink(missing_ok=True)
+    # Note: Keep uploaded_dir for future use, don't delete
     
     print(f"\n{Colors.BOLD}Safe Static URL: {passed} passed, {failed} failed{Colors.END}")
     return failed == 0

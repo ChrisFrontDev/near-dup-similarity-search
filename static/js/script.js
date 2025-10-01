@@ -426,7 +426,7 @@ function createResultItem(result) {
     const item = document.createElement('div');
     item.className = 'bg-white rounded-xl overflow-hidden shadow-lg hover:shadow-xl hover:scale-105 transition-all duration-200';
     
-    const imageUrl = result.static_url || `/uploads/${result.image_name}`;
+    const imageUrl = result.static_url || `/dataset/uploaded/${result.image_name}`;
     const score = ((result.final_score || result.score) * 100).toFixed(1);
     const category = result.metadata?.category || 'unknown';
     
@@ -470,7 +470,7 @@ function showResultDetails(result) {
     const modal = document.createElement('div');
     modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
     
-    const imageUrl = result.static_url || `/uploads/${result.image_name}`;
+    const imageUrl = result.static_url || `/dataset/uploaded/${result.image_name}`;
     const score = ((result.final_score || result.score) * 100).toFixed(1);
     
     // Simple similarity info
@@ -629,7 +629,7 @@ function createDuplicateGroup(group, groupNumber) {
         const imageDiv = document.createElement('div');
         imageDiv.className = 'text-center';
         
-        const imageUrl = item.static_url || `/uploads/${item.image_name}`;
+        const imageUrl = item.static_url || `/dataset/uploaded/${item.image_name}`;
         const score = item.score !== 'base' ? ((item.final_score || item.score) * 100).toFixed(1) + '%' : 'Base';
         
         imageDiv.innerHTML = `
