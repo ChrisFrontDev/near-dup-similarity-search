@@ -7,7 +7,6 @@ let currentIndexData = null;
 let availableModels = {};
 let queryImageInfo = null; // Store query image for comparison view
 let activityStats = {
-    uploadSessions: 0,
     searchQueries: 0,
     duplicatesFound: 0
 };
@@ -61,103 +60,70 @@ function initializeTabs() {
 
 // Upload functionality
 function initializeUpload() {
-    const uploadArea = document.getElementById('uploadArea');
-    const fileInput = document.getElementById('fileInput');
-    
-    // Drag and drop
-    uploadArea.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        uploadArea.classList.add('dragover');
-    });
-    
-    uploadArea.addEventListener('dragleave', () => {
-        uploadArea.classList.remove('dragover');
-    });
-    
-    uploadArea.addEventListener('drop', (e) => {
-        e.preventDefault();
-        uploadArea.classList.remove('dragover');
-        const files = Array.from(e.dataTransfer.files);
-        handleFileUpload(files);
-    });
-    
-    // File input change
-    fileInput.addEventListener('change', (e) => {
-        const files = Array.from(e.target.files);
-        handleFileUpload(files);
-    });
-    
-    // Click to upload
-    uploadArea.addEventListener('click', () => {
-        fileInput.click();
-    });
+    const uploadForm = document.getElementById('uploadForm');
+    if (uploadForm) {
+        uploadForm.addEventListener('submit', handleFileUpload);
+    }
 }
 
-// Handle file upload
-async function handleFileUpload(files) {
-    if (files.length === 0) return;
+async function handleFileUpload(e) {
+    e.preventDefault();
     
-    const checkDuplicates = document.getElementById('checkDuplicates').checked;
+    const fileInput = document.getElementById('uploadFile');
+    const categoryInput = document.getElementById('uploadCategory');
+    const checkDupsCheckbox = document.getElementById('checkDuplicates');
+    const thresholdInput = document.getElementById('uploadThreshold');
+    const statusDiv = document.getElementById('uploadStatus');
     
-    showLoading('Uploading images...');
+    if (!fileInput.files.length) {
+        statusDiv.innerHTML = '<div class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700"><i class="fas fa-exclamation-circle mr-2"></i>Please select an image file</div>';
+        return;
+    }
+    
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    formData.append('category', categoryInput.value || 'uploaded');
+    formData.append('check_for_duplicates', checkDupsCheckbox.checked);
+    formData.append('similarity_threshold', thresholdInput.value);
+    
+    statusDiv.innerHTML = '<div class="p-4 bg-blue-50 border border-blue-200 rounded-lg text-blue-700"><i class="fas fa-spinner fa-spin mr-2"></i>Uploading and processing image...</div>';
     
     try {
-        let successCount = 0;
-        let duplicateCount = 0;
-        let errorCount = 0;
+        const response = await fetch('/upload', {
+            method: 'POST',
+            body: formData
+        });
         
-        for (const file of files) {
-            if (!file.type.startsWith('image/')) {
-                showToast(`${file.name} is not an image file`, 'error');
-                errorCount++;
-                continue;
+        const result = await response.json();
+        
+        if (response.ok) {
+            if (result.duplicate_found) {
+                statusDiv.innerHTML = `<div class="p-4 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800"><i class="fas fa-exclamation-triangle mr-2"></i>${result.message}</div>`;
+            } else {
+                statusDiv.innerHTML = `
+                    <div class="p-4 bg-green-50 border border-green-200 rounded-lg text-green-800">
+                        <div class="font-bold mb-2"><i class="fas fa-check-circle mr-2"></i>${result.message}</div>
+                        <div class="text-sm space-y-1">
+                            <div><strong>Image ID:</strong> ${result.image_id}</div>
+                            <div><strong>Category:</strong> ${result.category}</div>
+                            <div><strong>Path:</strong> <code class="bg-green-100 px-2 py-1 rounded">${result.path}</code></div>
+                        </div>
+                    </div>
+                `;
             }
             
-            const formData = new FormData();
-            formData.append('file', file);
-            formData.append('check_for_duplicates', checkDuplicates);
+            // Reset form
+            uploadForm.reset();
             
-            try {
-                const response = await fetch('/upload', {
-                    method: 'POST',
-                    body: formData
-                });
-                
-                const result = await response.json();
-                
-                if (response.ok) {
-                if (result.image_id) {
-                    successCount++;
-                } else {
-                    duplicateCount++;
-                }
-                } else {
-                    throw new Error(result.detail || 'Upload failed');
-                }
-            } catch (error) {
-                console.error('Upload error:', error);
-                errorCount++;
-            }
+            // Refresh stats
+            await loadSystemStats();
+            await loadActivityStats();
+        } else {
+            statusDiv.innerHTML = `<div class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700"><i class="fas fa-times-circle mr-2"></i>Error: ${result.detail}</div>`;
         }
-        
-        // Show summary
-        let message = '';
-        if (successCount > 0) message += `${successCount} images uploaded successfully. `;
-        if (duplicateCount > 0) message += `${duplicateCount} duplicates skipped. `;
-        if (errorCount > 0) message += `${errorCount} failed.`;
-        
-        showToast(message || 'Upload completed', successCount > 0 ? 'success' : 'warning');
-        
-        // Update stats
-        activityStats.uploadSessions++;
-        updateActivityStats();
-        loadSystemStats();
-        
     } catch (error) {
         console.error('Upload error:', error);
-        showToast('Upload failed: ' + error.message, 'error');
-    } finally {
-        hideLoading();
+        statusDiv.innerHTML = `<div class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700"><i class="fas fa-times-circle mr-2"></i>Upload failed: ${error.message}</div>`;
     }
 }
 
@@ -735,7 +701,6 @@ function loadActivityStats() {
 }
 
 function updateActivityStats() {
-    document.getElementById('uploadSessions').textContent = activityStats.uploadSessions;
     document.getElementById('searchQueries').textContent = activityStats.searchQueries;
     document.getElementById('duplicatesFound').textContent = activityStats.duplicatesFound;
     document.getElementById('duplicateGroups').textContent = activityStats.duplicatesFound;

@@ -251,8 +251,9 @@ curl "http://localhost:8001/duplicates?threshold=0.95"
   - Returns: status, models loaded, Elasticsearch health, **memory usage**, disk usage, performance recommendations
 
 ### 🔍 Search & Upload
-- **`POST /upload`** - Upload image with duplicate detection
-  - Parameters: `file`, `check_for_duplicates`, `similarity_threshold`
+- **`POST /upload`** - Upload image and add to index
+  - Parameters: `file`, `category`, `check_for_duplicates`, `similarity_threshold`
+  - Saves to: `dataset/{category}/` (organized by category)
 - **`POST /search`** - Similarity search using ES HNSW
   - Parameters: `file`, `k`, `min_score`, `category_filter`
 - **`GET /duplicates`** - Find all duplicate images in dataset

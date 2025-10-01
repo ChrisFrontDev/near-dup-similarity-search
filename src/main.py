@@ -56,12 +56,13 @@ app.add_middleware(
 search_engine: Optional[SimilaritySearchEngine] = None
 index_manager: Optional[IndexManager] = None
 
-# Create upload directory
-upload_dir = Path("uploads")
-upload_dir.mkdir(exist_ok=True)
+# Use system temp directory for query images (auto-cleanup by OS)
+import tempfile
+temp_dir = Path(tempfile.gettempdir()) / "near_dup_search_queries"
+temp_dir.mkdir(exist_ok=True)
 
 # Mount static files
-app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
+# Note: No /uploads mount - images are in dataset/ only
 app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
@@ -133,7 +134,6 @@ def safe_static_url(image_path: Path) -> str:
     try:
         # Define allowed directories (resolved to absolute paths)
         allowed_dirs = {
-            'uploads': Path('uploads').resolve(),
             'dataset': Path('dataset').resolve()
         }
         
@@ -151,16 +151,13 @@ def safe_static_url(image_path: Path) -> str:
                 relative = resolved_path.relative_to(allowed_dir)
                 
                 # Path is within allowed directory - generate safe URL
-                if dir_name == 'uploads':
-                    return f"/uploads/{resolved_path.name}"
-                else:  # dataset
-                    # Use path relative to project root
-                    try:
-                        rel_to_cwd = resolved_path.relative_to(Path.cwd())
-                        return f"/{rel_to_cwd}"
-                    except ValueError:
-                        # Fallback to just filename
-                        return f"/dataset/{resolved_path.name}"
+                # Use path relative to project root
+                try:
+                    rel_to_cwd = resolved_path.relative_to(Path.cwd())
+                    return f"/{rel_to_cwd}"
+                except ValueError:
+                    # Fallback to just filename
+                    return f"/dataset/{resolved_path.name}"
                         
             except ValueError:
                 # Path is not relative to this allowed directory, try next
@@ -384,21 +381,28 @@ async def health_status():
 @app.post("/upload")
 async def upload_image(
     file: UploadFile = File(...),
+    category: Optional[str] = Form(None),
     check_for_duplicates: bool = Form(True),
     similarity_threshold: float = Form(0.85)
 ):
-    """Upload image with duplicate detection."""
+    """Upload image and add to index (stored in dataset/uploaded/)."""
     
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
 
-    # Security: Sanitize filename to prevent directory traversal
+    # Security: Sanitize filename
     safe_filename = sanitize_filename(file.filename)
-    temp_path = upload_dir / safe_filename
+    
+    # Save to organized location in dataset
+    upload_category = category or "uploaded"
+    upload_path = Path("dataset") / upload_category
+    upload_path.mkdir(parents=True, exist_ok=True)
+    
+    final_path = upload_path / safe_filename
     
     try:
         # Save uploaded file
-        with open(temp_path, "wb+") as file_object:
+        with open(final_path, "wb+") as file_object:
             shutil.copyfileobj(file.file, file_object)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save file: {e}")
@@ -406,19 +410,20 @@ async def upload_image(
         file.file.close()
 
     try:
-        # Extract image metadata for quality scoring
-        image_metadata = extract_image_metadata(temp_path)
+        # Extract image metadata
+        image_metadata = extract_image_metadata(final_path)
         
         # Combine with upload metadata
         metadata = {
-            "uploaded": True, 
+            "category": upload_category,
+            "uploaded_via_api": True, 
             "filename": file.filename,
-            **image_metadata  # Add width, height, file_size, format, aspect_ratio
+            **image_metadata
         }
         
         # Add image to index
         image_id = search_engine.add_image(
-            image_path=temp_path,
+            image_path=final_path,
             metadata=metadata,
             check_for_duplicates=check_for_duplicates,
             similarity_threshold=similarity_threshold
@@ -426,23 +431,28 @@ async def upload_image(
         
         if image_id:
             return {
-                "message": "Image uploaded successfully",
+                "message": "Image uploaded and indexed successfully",
                 "image_id": image_id,
                 "filename": file.filename,
+                "path": str(final_path),
+                "category": upload_category,
                 "duplicate_check": check_for_duplicates,
-                "duplicate_found": False,
-                "search_method": "ES_HNSW"
+                "duplicate_found": False
             }
         else:
+            # Duplicate found - delete the uploaded file
+            final_path.unlink()
             return {
-                "message": "Potential duplicate detected, image not added",
+                "message": "Duplicate detected - image not added",
                 "filename": file.filename,
                 "duplicate_check": check_for_duplicates,
-                "duplicate_found": True,
-                "search_method": "ES_HNSW"
+                "duplicate_found": True
             }
             
     except Exception as e:
+        # Clean up file on error
+        if final_path.exists():
+            final_path.unlink()
         logger.error(f"Error processing uploaded image {file.filename}: {e}")
         raise HTTPException(status_code=500, detail=f"Error processing image: {e}")
 
@@ -461,7 +471,7 @@ async def search_similar_images(
 
     # Security: Sanitize filename to prevent directory traversal
     safe_filename = sanitize_filename(file.filename)
-    temp_path = upload_dir / f"query_{safe_filename}"
+    temp_path = temp_dir / f"query_{safe_filename}"
     
     try:
         # Save query file
