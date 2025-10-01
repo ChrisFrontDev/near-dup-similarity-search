@@ -47,26 +47,26 @@ def test_api_startup_strict_behavior():
         if index_mappings_path.exists():
             index_mappings_path.unlink()
             
-        from index_manager import IndexManager
+        from elasticsearch_index_manager import ESIndexManager
         
-        # This should create an IndexManager but with no current_index
-        index_manager = IndexManager()
+        # This should create an ESIndexManager but with no current_index
+        index_manager = ESIndexManager()
         
         if index_manager.current_index is None:
-            print("✅ IndexManager correctly has no current_index when config missing")
+            print("✅ ESIndexManager correctly has no current_index when config missing")
         else:
-            print(f"❌ IndexManager has unexpected current_index: {index_manager.current_index}")
+            print(f"❌ ESIndexManager has unexpected current_index: {index_manager.current_index}")
             return False
         
         # Test 2: Empty index_config.json
         print("\n🔬 Test 2: Empty index_config.json")
         index_config_path.write_text("{}")
         
-        index_manager = IndexManager()
+        index_manager = ESIndexManager()
         if index_manager.current_index is None:
-            print("✅ IndexManager correctly has no current_index for empty config")
+            print("✅ ESIndexManager correctly has no current_index for empty config")
         else:
-            print(f"❌ IndexManager has unexpected current_index: {index_manager.current_index}")
+            print(f"❌ ESIndexManager has unexpected current_index: {index_manager.current_index}")
             return False
         
         # Test 3: Valid config but no model mappings
@@ -78,9 +78,9 @@ def test_api_startup_strict_behavior():
         from model_factory import index_model_mapping
         index_model_mapping.clear()
         
-        index_manager = IndexManager()
+        index_manager = ESIndexManager()
         if index_manager.current_index == "test_index_no_models":
-            print("✅ IndexManager correctly loaded current_index")
+            print("✅ ESIndexManager correctly loaded current_index")
             
             # But this index should NOT be in model mappings
             if "test_index_no_models" not in index_model_mapping:
@@ -89,7 +89,7 @@ def test_api_startup_strict_behavior():
                 print("❌ Index unexpectedly found in model mappings")
                 return False
         else:
-            print(f"❌ IndexManager failed to load current_index")
+            print(f"❌ ESIndexManager failed to load current_index")
             return False
         
         print("\n🎉 API startup strict behavior tests passed!")

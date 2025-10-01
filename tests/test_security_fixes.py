@@ -252,7 +252,7 @@ def test_configuration():
         tests = [
             (hasattr(settings, 'elasticsearch_host'), "Elasticsearch host configured"),
             (hasattr(settings, 'elasticsearch_port'), "Elasticsearch port configured"),
-            (not hasattr(settings, 'elasticsearch_index'), "Index correctly moved to IndexManager (not in settings)"),
+            (not hasattr(settings, 'elasticsearch_index'), "Index correctly moved to ESIndexManager (not in settings)"),
             (index_manager_configured, f"Index Manager configured: {current_index}"),
         ]
         

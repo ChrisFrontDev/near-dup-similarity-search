@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
 from .similarity_search import SimilaritySearchEngine, SearchConfig
-from .index_manager import IndexManager
+from .elasticsearch_index_manager import ESIndexManager
 from .model_factory import AVAILABLE_MODELS, _mapping_manager
 from .config import settings
 
@@ -54,7 +54,7 @@ app.add_middleware(
 
 # Global variables
 search_engine: Optional[SimilaritySearchEngine] = None
-index_manager: Optional[IndexManager] = None
+index_manager: Optional[ESIndexManager] = None
 
 # Use system temp directory for query images (auto-cleanup by OS)
 import tempfile
@@ -216,7 +216,7 @@ async def startup_event():
     
     try:
         # Initialize index manager
-        index_manager = IndexManager()
+        index_manager = ESIndexManager()
         logger.info("✅ Index manager initialized")
         
         # Get current index - NO FALLBACKS!
@@ -268,7 +268,7 @@ async def startup_event():
             logger.error(f"💡 Please create the index using one of these methods:")
             logger.error(f"   1. Web UI: Go to http://localhost:{settings.api_port} → Index Management → Create New Index")
             logger.error(f"   2. API: POST /indexes/create with index_name='{current_index}' and model_configs={model_configs}")
-            logger.error(f"   3. CLI: python -m src.index_manager create --index {current_index} --dimension 1024")
+            logger.error(f"   3. CLI: python -m src.elasticsearch_index_manager create --index {current_index} --dimension 1024")
             raise ValueError(error_msg)
         
         logger.info(f"✅ Index '{current_index}' exists and is ready")
@@ -763,7 +763,7 @@ async def list_indexes():
         raise HTTPException(status_code=500, detail=f"Error listing indexes: {str(e)}")
 
 
-# Minimal HTTP wrappers for IndexManager methods (to avoid duplication)
+# Minimal HTTP wrappers for ESIndexManager methods (to avoid duplication)
 @app.post("/indexes/switch")
 async def switch_index(index_name: str = Form(...)):
     """Switch to a different index and reinitialize the search engine."""
@@ -836,7 +836,7 @@ async def switch_index(index_name: str = Form(...)):
 
 @app.get("/indexes/info") 
 async def get_index_info():
-    """Minimal wrapper for IndexManager.get_index_info()"""
+    """Minimal wrapper for ESIndexManager.get_index_info()"""
     if index_manager is None:
         raise HTTPException(status_code=500, detail="Index manager not initialized")
     
@@ -848,7 +848,7 @@ async def get_index_info():
 
 @app.delete("/indexes/{index_name}")
 async def delete_index(index_name: str, confirm: bool = Query(False)):
-    """Minimal wrapper for IndexManager.delete_index()"""  
+    """Minimal wrapper for ESIndexManager.delete_index()"""  
     if index_manager is None:
         raise HTTPException(status_code=500, detail="Index manager not initialized")
     

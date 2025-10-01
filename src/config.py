@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     elasticsearch_port: int = 9200
     elasticsearch_username: Optional[str] = None
     elasticsearch_password: Optional[str] = None
-    # Note: Index name comes from IndexManager (config/index_config.json), not here!
+    # Note: Index name comes from ESIndexManager (config/index_config.json), not here!
     
     # Model configuration settings - NO FALLBACKS!
     # Legacy settings REMOVED - no more silent fallbacks to hardcoded models

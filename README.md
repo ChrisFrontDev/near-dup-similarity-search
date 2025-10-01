@@ -116,7 +116,7 @@ search_engine.add_image("/path/to/image.jpg")
 # It handles: load → extract features → check duplicates → store
 ```
 
-#### `elasticsearch_utils.py` - **Database Layer**
+#### `elasticsearch_utils.py` - **Elasticsearch Document Operations** 🔴 ES-Specific
 **What it does:** Low-level Elasticsearch operations
 
 - Connects to Elasticsearch
@@ -135,13 +135,32 @@ vector_store.add_image_features(
 )
 ```
 
+#### `elasticsearch_index_manager.py` - **Elasticsearch Index Management** 🔴 ES-Specific
+**What it does:** Multi-index management for Elasticsearch
+
+- Lists all available indexes
+- Switches between indexes
+- Creates/deletes indexes
+- Clones indexes
+- Saves current index to config
+
+**Example:**
+```python
+# High-level: Manage multiple indexes
+index_manager = ESIndexManager()
+index_manager.list_available_indexes()  # ['dinov2_images', 'clip_images']
+index_manager.switch_to_index('clip_images')
+index_manager.create_new_index('siglip_products', feature_dimension=1152)
+```
+
 ### Why This Separation?
 
 | Benefit | Description |
 |---------|-------------|
-| **Modularity** | Can swap Elasticsearch for another vector DB |
+| **Modularity** | Can swap Elasticsearch for another vector DB (replace 🔴 files only) |
 | **Testability** | Test database and AI logic separately |
 | **Clarity** | Each module has one clear purpose |
+| **DB Independence** | 95% of code is DB-agnostic, only 2 files (🔴) are ES-specific |
 | **Reusability** | Components can be used independently |
 
 ---
@@ -150,13 +169,13 @@ vector_store.add_image_features(
 
 ```
 near-dup-similarity-search/
-├── src/                          # Main application code
-│   ├── main.py                   # FastAPI application & API endpoints
-│   ├── similarity_search.py      # Business logic (image workflows)
-│   ├── elasticsearch_utils.py    # Database layer (ES operations)
-│   ├── model_factory.py          # AI model management
-│   ├── index_manager.py          # Index switching & management
-│   └── config.py                 # Configuration settings
+├── src/                                 # Main application code
+│   ├── main.py                          # FastAPI application & API endpoints
+│   ├── similarity_search.py             # Business logic (DB-agnostic)
+│   ├── elasticsearch_utils.py           # ES document operations (ES-specific) 🔴
+│   ├── elasticsearch_index_manager.py   # ES index management (ES-specific) 🔴
+│   ├── model_factory.py                 # AI model management (DB-agnostic)
+│   └── config.py                        # Configuration settings
 ├── static/                       # Web interface
 │   ├── index.html                # Main web UI
 │   └── js/script.js              # Frontend JavaScript

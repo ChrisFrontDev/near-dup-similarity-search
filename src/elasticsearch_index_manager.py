@@ -1,5 +1,7 @@
 """
-CLEAN Index Management System for managing Elasticsearch indexes with strict configuration.
+Elasticsearch Index Management System for managing multiple Elasticsearch indexes.
+
+This module is ELASTICSEARCH-SPECIFIC and would need to be replaced if switching to another vector DB.
 """
 
 import logging
@@ -13,9 +15,12 @@ from .config import settings
 
 logger = logging.getLogger(__name__)
 
-class IndexManager:
+class ESIndexManager:
     """
-    Manager for easily switching between and managing multiple Elasticsearch indexes.
+    Elasticsearch-specific manager for switching between and managing multiple indexes.
+    
+    Note: This class is tightly coupled to Elasticsearch's API and would need to be
+    rewritten for other vector databases (Pinecone, Weaviate, Milvus, etc.)
     """
     
     def __init__(self, 
@@ -448,10 +453,10 @@ class IndexManager:
 
 # CLI Interface
 def main():
-    """Simple CLI for index management."""
+    """Simple CLI for Elasticsearch index management."""
     import argparse
     
-    parser = argparse.ArgumentParser(description="Elasticsearch Index Manager")
+    parser = argparse.ArgumentParser(description="Elasticsearch Index Manager (ES-specific)")
     parser.add_argument("command", choices=[
         "list", "switch", "create", "delete", "info", "status", "clone"
     ], help="Command to execute")
@@ -466,7 +471,7 @@ def main():
     args = parser.parse_args()
     
     # Initialize manager
-    manager = IndexManager()
+    manager = ESIndexManager()
     
     if args.command == "list":
         indexes = manager.list_available_indexes()
