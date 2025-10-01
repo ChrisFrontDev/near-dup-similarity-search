@@ -22,9 +22,6 @@ class Settings(BaseSettings):
     # Legacy settings REMOVED - no more silent fallbacks to hardcoded models
     device: str = "cpu"  # Will be auto-detected to use GPU if available
     
-    # Model factory settings - STRICT CONFIGURATION REQUIRED
-    enable_model_factory: bool = True  # Use new configurable model factory by default
-    
     # Image processing settings
     max_image_size: int = 1024
     supported_formats: list = [".jpg", ".jpeg", ".png", ".bmp", ".tiff"]

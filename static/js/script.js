@@ -263,10 +263,7 @@ async function performSearch() {
     const minScore = parseFloat(document.getElementById('minScore').value);
     
     // Get advanced options
-    const similarityMetric = document.getElementById('similarityMetric')?.value || 'weighted';
     const categoryFilter = document.getElementById('categoryFilter')?.value || '';
-    const minQualityScore = parseFloat(document.getElementById('minQualityScore')?.value || '0.1');
-    const enableCategoryBoost = document.getElementById('enableCategoryBoost')?.checked !== false;
     const enableReranking = document.getElementById('enableReranking')?.checked !== false;
     
     // ES HNSW is always enabled - no configuration needed
@@ -289,10 +286,6 @@ async function performSearch() {
         return;
     }
     
-    if (isNaN(minQualityScore) || minQualityScore < 0 || minQualityScore > 1) {
-        showToast('Min Quality Score must be between 0 and 1', 'warning');
-        return;
-    }
     
     showProgressiveLoading('Searching for similar images...', [
         'Extracting image features...',
@@ -322,12 +315,9 @@ async function performSearch() {
         formData.append('min_score', minScore);
         
         // Add advanced search parameters
-        formData.append('similarity_metric', similarityMetric);
         if (categoryFilter) {
             formData.append('category_filter', categoryFilter);
         }
-        formData.append('min_quality_score', minQualityScore);
-        formData.append('enable_category_boost', enableCategoryBoost);
         formData.append('enable_reranking', enableReranking);
         
         // Note: ES HNSW is always used - no additional parameters needed
@@ -454,10 +444,6 @@ function updateSearchMetadata(data) {
         
         if (data.features_used) {
             details.push(`Features: ${data.features_used}`);
-        }
-        
-        if (data.similarity_metric) {
-            details.push(`Similarity: ${data.similarity_metric}`);
         }
         
         if (data.min_score) {
