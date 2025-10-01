@@ -150,6 +150,54 @@ curl http://localhost:8001/stats
 curl "http://localhost:8001/duplicates?threshold=0.95"
 ```
 
+## 📍 API Endpoints Reference
+
+### 🏠 Interface & Health
+- **`GET /`** - Main web interface (HTML)
+- **`GET /health`** - Comprehensive health check with performance metrics
+  - Returns: status, models loaded, Elasticsearch health, **memory usage**, disk usage, performance recommendations
+
+### 🔍 Search & Upload
+- **`POST /upload`** - Upload image with LSH duplicate detection
+  - Parameters: `file`, `check_for_duplicates`, `similarity_threshold`
+- **`POST /search`** - Similarity search (always uses LSH optimization)
+  - Parameters: `file`, `k`, `min_score`, `category_filter`, `similarity_metric`, `enable_reranking`
+- **`GET /duplicates`** - Find all duplicate images in dataset
+  - Parameters: `threshold`, `batch_size`, `max_results`
+
+### 📊 Statistics & Monitoring
+- **`GET /stats`** - Search engine statistics
+  - Returns: dataset size, LSH stats, performance level, cache info
+- **`GET /performance-guide`** - Performance recommendations based on dataset size
+  - Returns: optimal settings, expected search times, recommendations
+
+### 🤖 Models
+- **`GET /models`** - List all available AI models
+  - Returns: DINOv2, CLIP, SigLIP, EVA-02 models with dimensions
+- **`GET /models/preview?index_name=...`** - Preview model configuration
+  - Returns: suggested models based on index name pattern
+
+### 🗂️ Index Management
+- **`GET /indexes`** - List all available indexes
+  - Returns: indexes with model configurations, document counts, sizes
+- **`GET /indexes/info`** - Get current index information
+  - Returns: detailed stats about the active index
+- **`POST /indexes/create`** - Create new index with model configuration
+  - Parameters: `index_name`, `model_configs` (JSON), `description`
+- **`POST /indexes/switch`** - Switch to another index
+  - Parameters: `index_name`
+- **`DELETE /indexes/{index_name}?confirm=true`** - Delete an index
+  - Parameters: `index_name` (path), `confirm=true` (query)
+
+### ⚙️ Maintenance
+- **`POST /rebuild-indexes`** - Rebuild LSH indexes for optimal performance
+  - Returns: rebuild statistics and new index info
+- **`POST /clear-cache`** - Clear search results cache
+  - Returns: success confirmation
+
+### 📖 Interactive API Documentation
+Visit **http://localhost:8001/docs** for interactive Swagger UI documentation with request/response examples.
+
 ## 🤖 Supported AI Models
 
 ### Vision Transformers
