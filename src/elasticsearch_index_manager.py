@@ -381,41 +381,51 @@ class ESIndexManager:
                     password=self.password
                 )
                 
-                # Scroll through all documents
-                response = source_store.es.search(
-                    index=source_index,
-                    body={"query": {"match_all": {}}},
-                    size=100,
-                    scroll='2m'
-                )
-                
-                scroll_id = response['_scroll_id']
+                scroll_id = None
                 docs_copied = 0
                 
-                while len(response['hits']['hits']) > 0:
-                    # Prepare bulk operations
-                    actions = []
-                    for hit in response['hits']['hits']:
-                        doc = hit['_source']
-                        actions.append({
-                            "_index": target_index,
-                            "_source": doc
-                        })
-                    
-                    # Bulk insert
-                    from elasticsearch.helpers import bulk
-                    bulk(target_store.es, actions)
-                    docs_copied += len(actions)
-                    
-                    # Continue scrolling
-                    response = source_store.es.scroll(
-                        scroll_id=scroll_id,
+                try:
+                    # Scroll through all documents
+                    response = source_store.es.search(
+                        index=source_index,
+                        body={"query": {"match_all": {}}},
+                        size=100,
                         scroll='2m'
                     )
-                
-                # Clear scroll
-                source_store.es.clear_scroll(scroll_id=scroll_id)
-                logger.info(f"Copied {docs_copied} documents")
+                    
+                    scroll_id = response['_scroll_id']
+                    
+                    while len(response['hits']['hits']) > 0:
+                        # Prepare bulk operations
+                        actions = []
+                        for hit in response['hits']['hits']:
+                            doc = hit['_source']
+                            actions.append({
+                                "_index": target_index,
+                                "_source": doc
+                            })
+                        
+                        # Bulk insert
+                        from elasticsearch.helpers import bulk
+                        bulk(target_store.es, actions)
+                        docs_copied += len(actions)
+                        
+                        # Continue scrolling
+                        response = source_store.es.scroll(
+                            scroll_id=scroll_id,
+                            scroll='2m'
+                        )
+                    
+                    logger.info(f"Copied {docs_copied} documents")
+                    
+                finally:
+                    # Always clear scroll context to free resources
+                    if scroll_id:
+                        try:
+                            source_store.es.clear_scroll(scroll_id=scroll_id)
+                            logger.debug(f"Cleared scroll context: {scroll_id}")
+                        except Exception as scroll_error:
+                            logger.warning(f"Failed to clear scroll context: {scroll_error}")
             
             logger.info(f"Successfully cloned {source_index} to {target_index}")
             return True

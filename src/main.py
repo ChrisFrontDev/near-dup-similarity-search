@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import shutil
-import os
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
@@ -20,6 +19,12 @@ from .similarity_search import SimilaritySearchEngine, SearchConfig
 from .elasticsearch_index_manager import ESIndexManager
 from .model_factory import AVAILABLE_MODELS, _mapping_manager
 from .config import settings
+from .security_utils import (
+    validate_uploaded_file,
+    sanitize_filename,
+    safe_static_url,
+    extract_image_metadata
+)
 
 # Setup logging FIRST
 logging.basicConfig(
@@ -27,14 +32,6 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-
-# For image metadata extraction
-try:
-    from PIL import Image
-    PILLOW_AVAILABLE = True
-except ImportError:
-    PILLOW_AVAILABLE = False
-    logger.warning("Pillow not available. Image metadata extraction disabled.")
 
 # Initialize FastAPI
 app = FastAPI(
@@ -65,146 +62,6 @@ temp_dir.mkdir(exist_ok=True)
 # Note: No /uploads mount - images are in dataset/ only
 app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
 app.mount("/static", StaticFiles(directory="static"), name="static")
-
-
-# Security: Path validation and sanitization functions
-def sanitize_filename(filename: str) -> str:
-    """
-    Sanitize filename to prevent directory traversal attacks.
-    
-    Args:
-        filename: Original filename from user input
-        
-    Returns:
-        Safe filename without path components
-    """
-    import re
-    import hashlib
-    
-    # Remove any directory components (handles both / and \)
-    filename = os.path.basename(filename)
-    
-    # Remove path traversal attempts
-    filename = filename.replace('..', '').replace('/', '').replace('\\', '')
-    
-    # Remove potentially dangerous characters, keep only alphanumeric, dots, dashes, underscores
-    filename = re.sub(r'[^a-zA-Z0-9._-]', '_', filename)
-    
-    # Check for Windows reserved names (case-insensitive)
-    windows_reserved = ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 
-                       'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 
-                       'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9']
-    
-    name_without_ext = filename.rsplit('.', 1)[0] if '.' in filename else filename
-    if name_without_ext.upper() in windows_reserved:
-        # Generate a safe random filename based on hash
-        random_hash = hashlib.md5(str(time.time()).encode()).hexdigest()[:8]
-        ext = filename.rsplit('.', 1)[1] if '.' in filename else 'jpg'
-        filename = f"upload_{random_hash}.{ext}"
-    
-    # Ensure filename is not empty and doesn't start with a dot (hidden files)
-    if not filename or filename.startswith('.') or len(filename) < 3:
-        # Generate a safe random filename based on hash
-        random_hash = hashlib.md5(str(time.time()).encode()).hexdigest()[:8]
-        filename = f"upload_{random_hash}.jpg"
-    
-    # Limit filename length to prevent issues
-    if len(filename) > 255:
-        name_parts = filename.rsplit('.', 1)
-        if len(name_parts) == 2:
-            filename = name_parts[0][:250] + '.' + name_parts[1]
-        else:
-            filename = filename[:255]
-    
-    logger.debug(f"Sanitized filename: {filename}")
-    return filename
-
-
-def safe_static_url(image_path: Path) -> str:
-    """
-    Generate safe static URL with path validation.
-    Ensures paths are within allowed directories before exposing.
-    
-    Args:
-        image_path: Path to the image file
-        
-    Returns:
-        Safe static URL or error path
-    """
-    try:
-        # Define allowed directories (resolved to absolute paths)
-        allowed_dirs = {
-            'dataset': Path('dataset').resolve()
-        }
-        
-        # Resolve the image path to absolute path
-        try:
-            resolved_path = Path(image_path).resolve()
-        except Exception as e:
-            logger.warning(f"Could not resolve path {image_path}: {e}")
-            return f"/error/invalid_path"
-        
-        # Check if resolved path is within any allowed directory
-        for dir_name, allowed_dir in allowed_dirs.items():
-            try:
-                # This will raise ValueError if path is not relative to allowed_dir
-                relative = resolved_path.relative_to(allowed_dir)
-                
-                # Path is within allowed directory - generate safe URL
-                # Use path relative to project root
-                try:
-                    rel_to_cwd = resolved_path.relative_to(Path.cwd())
-                    return f"/{rel_to_cwd}"
-                except ValueError:
-                    # Fallback to just filename
-                    return f"/dataset/{resolved_path.name}"
-                        
-            except ValueError:
-                # Path is not relative to this allowed directory, try next
-                continue
-        
-        # Path not in any allowed directory - security issue!
-        logger.warning(f"Security: Path outside allowed directories: {image_path}")
-        return f"/error/unauthorized_path"
-        
-    except Exception as e:
-        logger.error(f"Error generating safe static URL for {image_path}: {e}")
-        return f"/error/path_error"
-
-
-def extract_image_metadata(file_path: Path) -> Dict[str, Any]:
-    """Extract metadata from image file for quality scoring."""
-    metadata = {}
-    
-    try:
-        # Get file size
-        metadata['file_size'] = os.path.getsize(file_path)
-        
-        # Get file format from extension
-        metadata['format'] = file_path.suffix.lower().replace('.', '')
-        
-        # Get image dimensions if Pillow is available
-        if PILLOW_AVAILABLE:
-            try:
-                with Image.open(file_path) as img:
-                    metadata['width'] = img.width
-                    metadata['height'] = img.height
-                    
-                    # Get additional image metadata
-                    if hasattr(img, 'format'):
-                        metadata['format'] = img.format.lower()
-                    
-                    # Calculate aspect ratio
-                    if img.width and img.height:
-                        metadata['aspect_ratio'] = round(img.width / img.height, 2)
-                    
-            except Exception as e:
-                logger.warning(f"Could not extract image dimensions: {e}")
-    
-    except Exception as e:
-        logger.warning(f"Could not extract file metadata: {e}")
-    
-    return metadata
 
 
 @app.on_event("startup")
@@ -390,6 +247,9 @@ async def upload_image(
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
 
+    # Validate file (size, type)
+    file_content = await validate_uploaded_file(file, purpose="upload")
+    
     # Security: Sanitize filename
     safe_filename = sanitize_filename(file.filename)
     
@@ -401,13 +261,11 @@ async def upload_image(
     final_path = upload_path / safe_filename
     
     try:
-        # Save uploaded file
-        with open(final_path, "wb+") as file_object:
-            shutil.copyfileobj(file.file, file_object)
+        # Save uploaded file (already read into file_content)
+        with open(final_path, "wb") as file_object:
+            file_object.write(file_content)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save file: {e}")
-    finally:
-        file.file.close()
 
     try:
         # Extract image metadata
@@ -469,18 +327,19 @@ async def search_similar_images(
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
 
+    # Validate file (size, type)
+    file_content = await validate_uploaded_file(file, purpose="search")
+
     # Security: Sanitize filename to prevent directory traversal
     safe_filename = sanitize_filename(file.filename)
     temp_path = temp_dir / f"query_{safe_filename}"
     
     try:
-        # Save query file
-        with open(temp_path, "wb+") as file_object:
-            shutil.copyfileobj(file.file, file_object)
+        # Save query file (already read into file_content)
+        with open(temp_path, "wb") as file_object:
+            file_object.write(file_content)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save query file: {e}")
-    finally:
-        file.file.close()
 
     try:
         # Extract query image metadata for scoring

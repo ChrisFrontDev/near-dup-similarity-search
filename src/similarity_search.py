@@ -138,11 +138,12 @@ class SimilaritySearchEngine:
                     logger.info(f"⚠️  Found {len(duplicates)} potential duplicates")
                     return None  # Don't add duplicate
             
-            # Add to vector store
+            # Add to vector store with immediate refresh for availability
             image_id = self.vector_store.add_image_features(
                 image_path=str(image_path),
                 features=np.array(features) if not isinstance(features, np.ndarray) else features,
-                metadata=metadata or {}
+                metadata=metadata or {},
+                refresh=True  # Refresh immediately for single image uploads
             )
             
             processing_time = time.time() - start_time
@@ -280,41 +281,51 @@ class SimilaritySearchEngine:
             raise RuntimeError(f"ES HNSW duplicate detection failed: {e}")
 
     def _get_all_documents(self, batch_size: int = 100) -> List[Dict[str, Any]]:
-        """Get all documents from ES using scroll API."""
+        """Get all documents from ES using scroll API with proper error handling."""
         
         all_docs = []
+        scroll_id = None
         
-        response = self.vector_store.es.search(
-            index=self.vector_store.index_name,
-            body={
-                "query": {"match_all": {}},
-                "_source": ["image_path", "features", "metadata", "image_name", "timestamp"]
-            },
-            size=batch_size,
-            scroll='5m'
-        )
-        
-        scroll_id = response['_scroll_id']
-        
-        while True:
-            hits = response['hits']['hits']
-            if not hits:
-                break
+        try:
+            response = self.vector_store.es.search(
+                index=self.vector_store.index_name,
+                body={
+                    "query": {"match_all": {}},
+                    "_source": ["image_path", "features", "metadata", "image_name", "timestamp"]
+                },
+                size=batch_size,
+                scroll='5m'
+            )
             
-            for hit in hits:
-                all_docs.append({
-                    'id': hit['_id'],
-                    'image_path': hit['_source'].get('image_path'),
-                    'image_name': hit['_source'].get('image_name'),
-                    'features': hit['_source'].get('features'),
-                    'metadata': hit['_source'].get('metadata', {}),
-                    'timestamp': hit['_source'].get('timestamp')
-                })
+            scroll_id = response['_scroll_id']
             
-            response = self.vector_store.es.scroll(scroll_id=scroll_id, scroll='5m')
-        
-        self.vector_store.es.clear_scroll(scroll_id=scroll_id)
-        return all_docs
+            while True:
+                hits = response['hits']['hits']
+                if not hits:
+                    break
+                
+                for hit in hits:
+                    all_docs.append({
+                        'id': hit['_id'],
+                        'image_path': hit['_source'].get('image_path'),
+                        'image_name': hit['_source'].get('image_name'),
+                        'features': hit['_source'].get('features'),
+                        'metadata': hit['_source'].get('metadata', {}),
+                        'timestamp': hit['_source'].get('timestamp')
+                    })
+                
+                response = self.vector_store.es.scroll(scroll_id=scroll_id, scroll='5m')
+            
+            return all_docs
+            
+        finally:
+            # Always clear scroll context to free Elasticsearch resources
+            if scroll_id:
+                try:
+                    self.vector_store.es.clear_scroll(scroll_id=scroll_id)
+                    logger.debug(f"Cleared scroll context: {scroll_id}")
+                except Exception as scroll_error:
+                    logger.warning(f"Failed to clear scroll context: {scroll_error}")
 
     def _rescore_results(self, 
                         query_features: np.ndarray,
