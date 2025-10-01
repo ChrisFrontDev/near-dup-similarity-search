@@ -114,45 +114,94 @@ class SimilaritySearchEngine:
         
         image_path = Path(image_path)
         if not image_path.is_file():
-            logger.error(f"Image file not found: {image_path}")
+            logger.error(
+                "Image file not found",
+                extra={
+                    "image_path": str(image_path),
+                    "operation": "add_image"
+                }
+            )
             return None
         
         start_time = time.time()
         
         try:
-            logger.info(f"🔄 Processing image: {image_path.name}")
+            logger.info(
+                "Processing image for indexing",
+                extra={
+                    "image_name": image_path.name,
+                    "image_path": str(image_path),
+                    "check_duplicates": check_for_duplicates,
+                    "similarity_threshold": similarity_threshold
+                }
+            )
             
             # Extract features
+            feature_start = time.time()
             features = self.feature_extractor.extract_features(image_path)
+            feature_time = time.time() - feature_start
             
             # Check for duplicates using direct ES search
+            duplicate_count = 0
             if check_for_duplicates:
+                dup_start = time.time()
                 duplicates = self.vector_store.search_similar(
                     query_features=features,
                     k=5,
                     min_score=similarity_threshold,
                     exclude_path=str(image_path)
                 )
+                dup_time = time.time() - dup_start
+                duplicate_count = len(duplicates)
                 
                 if duplicates:
-                    logger.info(f"⚠️  Found {len(duplicates)} potential duplicates")
+                    logger.info(
+                        "Duplicate image detected, skipping",
+                        extra={
+                            "image_name": image_path.name,
+                            "duplicate_count": duplicate_count,
+                            "threshold": similarity_threshold,
+                            "duplicate_check_time_ms": dup_time * 1000
+                        }
+                    )
                     return None  # Don't add duplicate
             
             # Add to vector store with immediate refresh for availability
+            index_start = time.time()
             image_id = self.vector_store.add_image_features(
                 image_path=str(image_path),
                 features=np.array(features) if not isinstance(features, np.ndarray) else features,
                 metadata=metadata or {},
                 refresh=True  # Refresh immediately for single image uploads
             )
+            index_time = time.time() - index_start
             
             processing_time = time.time() - start_time
-            logger.info(f"✅ Added image {image_path.name} in {processing_time:.2f}s")
+            logger.info(
+                "Image indexed successfully",
+                extra={
+                    "image_name": image_path.name,
+                    "document_id": image_id,
+                    "total_time_ms": processing_time * 1000,
+                    "feature_extraction_ms": feature_time * 1000,
+                    "indexing_ms": index_time * 1000,
+                    "duplicate_check": check_for_duplicates,
+                    "duplicates_found": duplicate_count
+                }
+            )
             
             return image_id
             
         except Exception as e:
-            logger.error(f"Error processing image {image_path}: {e}")
+            logger.error(
+                "Failed to process image",
+                extra={
+                    "image_path": str(image_path),
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "processing_time_ms": (time.time() - start_time) * 1000
+                }
+            )
             return None
 
     def search_similar(self, 
@@ -168,32 +217,58 @@ class SimilaritySearchEngine:
         
         query_image_path = Path(query_image_path)
         if not query_image_path.is_file():
-            logger.error(f"Query image not found: {query_image_path}")
+            logger.error(
+                "Query image not found",
+                extra={
+                    "query_image": str(query_image_path),
+                    "operation": "search_similar"
+                }
+            )
             return []
         
         start_time = time.time()
         
         try:
             # Extract query features
+            feature_start = time.time()
             query_features = self.feature_extractor.extract_features(query_image_path)
-            extraction_time = time.time() - start_time
+            extraction_time = time.time() - feature_start
+            
+            logger.info(
+                "Performing similarity search",
+                extra={
+                    "query_image": query_image_path.name,
+                    "k": k,
+                    "min_score": min_score,
+                    "category_filter": category_filter,
+                    "feature_extraction_ms": extraction_time * 1000
+                }
+            )
             
             # Direct ES HNSW search
-            logger.info(f"🔍 Searching with ES HNSW")
-            
-            # Note: We request more results if re-ranking, but ES excludes features by default
-            # Search with ES HNSW
+            search_start = time.time()
             results = self.vector_store.search_similar(
                 query_features=query_features,
                 k=k,
                 min_score=min_score,
                 exclude_path=str(query_image_path)
             )
+            vector_search_time = time.time() - search_start
             
             if not results:
+                logger.info(
+                    "No similar images found",
+                    extra={
+                        "query_image": query_image_path.name,
+                        "k": k,
+                        "min_score": min_score,
+                        "search_time_ms": vector_search_time * 1000
+                    }
+                )
                 return []
             
             # Apply category filter
+            initial_count = len(results)
             if category_filter:
                 results = [
                     r for r in results 
@@ -207,13 +282,33 @@ class SimilaritySearchEngine:
             ]
             
             search_time = time.time() - start_time
-            logger.info(f"✅ ES HNSW search completed in {search_time:.3f}s "
-                       f"(extraction: {extraction_time:.3f}s, found {len(final_results)} results)")
+            logger.info(
+                "Similarity search completed",
+                extra={
+                    "query_image": query_image_path.name,
+                    "total_time_ms": search_time * 1000,
+                    "feature_extraction_ms": extraction_time * 1000,
+                    "vector_search_ms": vector_search_time * 1000,
+                    "initial_results": initial_count,
+                    "filtered_results": len(results),
+                    "final_results": len(final_results),
+                    "category_filter": category_filter
+                }
+            )
             
             return final_results
             
         except Exception as e:
-            logger.error(f"Error in ES HNSW search: {e}")
+            logger.error(
+                "Similarity search failed",
+                extra={
+                    "query_image": str(query_image_path),
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "k": k,
+                    "min_score": min_score
+                }
+            )
             raise RuntimeError(f"ES HNSW search failed: {e}")
 
     def find_duplicates(self, 
@@ -224,17 +319,33 @@ class SimilaritySearchEngine:
         Find duplicates using ES HNSW - simple batch processing.
         """
         
-        logger.info(f"🚀 Finding duplicates with ES HNSW (threshold: {threshold})")
+        start_time = time.time()
+        logger.info(
+            "Starting duplicate detection",
+            extra={
+                "threshold": threshold,
+                "batch_size": batch_size,
+                "max_results_per_image": max_results_per_image
+            }
+        )
         
         try:
             duplicate_groups = []
             processed_ids = set()
             
             # Get all documents in batches
+            fetch_start = time.time()
             all_docs = self._get_all_documents(batch_size=batch_size)
             total_docs = len(all_docs)
+            fetch_time = time.time() - fetch_start
             
-            logger.info(f"Processing {total_docs} documents for duplicates...")
+            logger.info(
+                "Documents fetched for duplicate detection",
+                extra={
+                    "total_documents": total_docs,
+                    "fetch_time_ms": fetch_time * 1000
+                }
+            )
             
             for i, doc in enumerate(all_docs):
                 doc_id = doc['id']
@@ -269,15 +380,44 @@ class SimilaritySearchEngine:
                     if len(group) > 1:
                         duplicate_groups.append(group)
                 
-                # Progress logging
+                # Progress logging every 100 documents
                 if (i + 1) % 100 == 0:
-                    logger.info(f"Processed {i + 1}/{total_docs} documents, found {len(duplicate_groups)} groups")
+                    progress = (i + 1) / total_docs * 100
+                    logger.info(
+                        "Duplicate detection progress",
+                        extra={
+                            "processed": i + 1,
+                            "total": total_docs,
+                            "progress_percent": f"{progress:.1f}%",
+                            "groups_found": len(duplicate_groups),
+                            "images_in_groups": len(processed_ids)
+                        }
+                    )
             
-            logger.info(f"✅ Found {len(duplicate_groups)} duplicate groups")
+            total_time = time.time() - start_time
+            logger.info(
+                "Duplicate detection completed",
+                extra={
+                    "total_documents": total_docs,
+                    "duplicate_groups": len(duplicate_groups),
+                    "images_in_duplicates": len(processed_ids),
+                    "total_time_seconds": total_time,
+                    "threshold": threshold,
+                    "avg_time_per_doc_ms": (total_time / total_docs * 1000) if total_docs > 0 else 0
+                }
+            )
             return duplicate_groups
             
         except Exception as e:
-            logger.error(f"ES HNSW duplicate detection failed: {e}")
+            logger.error(
+                "Duplicate detection failed",
+                extra={
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "threshold": threshold,
+                    "elapsed_time_seconds": time.time() - start_time
+                }
+            )
             raise RuntimeError(f"ES HNSW duplicate detection failed: {e}")
 
     def _get_all_documents(self, batch_size: int = 100) -> List[Dict[str, Any]]:

@@ -84,91 +84,193 @@ AVAILABLE_MODELS = {
 
 class ModelMappingManager:
     """
-    Singleton manager for model mappings to ensure consistency across all module instances.
+    Thread-safe singleton manager for model mappings to ensure consistency across all module instances.
     This fixes the synchronization issue where different imports had stale global data.
+    
+    Thread safety features:
+    - Double-checked locking for singleton initialization
+    - Lock-protected read/write operations on mappings dictionary
+    - Atomic file operations with proper error handling
     """
     _instance = None
-    _lock = threading.Lock()  # Thread safety for singleton
+    _lock = threading.Lock()  # Class-level lock for singleton creation
     
     def __new__(cls):
+        # Double-checked locking pattern for thread-safe singleton
         if cls._instance is None:
             with cls._lock:
+                # Check again inside lock to prevent race condition
                 if cls._instance is None:
                     cls._instance = super(ModelMappingManager, cls).__new__(cls)
                     cls._instance._initialized = False
         return cls._instance
     
     def __init__(self):
-        if not self._initialized:
-            self._mappings = {}
-            self._load_mappings()
-            self._initialized = True
+        # Only initialize once, protected by the class lock
+        if not getattr(self, '_initialized', False):
+            with self._lock:
+                # Double-check inside lock
+                if not getattr(self, '_initialized', False):
+                    self._mappings = {}
+                    self._data_lock = threading.RLock()  # Instance-level lock for data operations (reentrant)
+                    self._load_mappings()
+                    self._initialized = True
+                    logger.info(
+                        "ModelMappingManager singleton initialized",
+                        extra={"mapping_count": len(self._mappings)}
+                    )
     
     def _load_mappings(self):
-        """Load index model mappings from JSON file."""
+        """Load index model mappings from JSON file (thread-safe)."""
         import json
         from pathlib import Path
         
         mapping_file = Path("config/index_model_mappings.json")
+        
+        # No lock needed here as this is only called during initialization
         if mapping_file.exists():
             try:
                 with open(mapping_file, 'r') as f:
-                    self._mappings = json.load(f)
-                logger.info(f"[ModelMappingManager] Loaded model mappings for {len(self._mappings)} indexes")
+                    loaded_mappings = json.load(f)
+                
+                # Validate loaded data
+                if not isinstance(loaded_mappings, dict):
+                    logger.error("[ModelMappingManager] Invalid mapping file format, expected dict")
+                    self._mappings = {}
+                    return
+                
+                self._mappings = loaded_mappings
+                logger.info(
+                    "Model mappings loaded from file",
+                    extra={
+                        "mapping_file": str(mapping_file),
+                        "index_count": len(self._mappings),
+                        "indexes": list(self._mappings.keys())
+                    }
+                )
+            except json.JSONDecodeError as e:
+                logger.error(
+                    "Failed to parse model mappings JSON",
+                    extra={"error": str(e), "file": str(mapping_file)}
+                )
+                self._mappings = {}
             except Exception as e:
-                logger.error(f"[ModelMappingManager] Failed to load index model mappings: {e}")
+                logger.error(
+                    "Failed to load model mappings",
+                    extra={"error": str(e), "error_type": type(e).__name__}
+                )
                 self._mappings = {}
         else:
-            logger.warning("[ModelMappingManager] config/index_model_mappings.json not found")
+            logger.warning(
+                "Model mappings file not found, starting with empty mappings",
+                extra={"expected_path": str(mapping_file)}
+            )
             self._mappings = {}
     
     def _save_mappings(self):
-        """Save index model mappings to file for persistence."""
+        """Save index model mappings to file for persistence (thread-safe)."""
         import json
         from pathlib import Path
         
         mappings_file = Path('config/index_model_mappings.json')
+        
+        # Ensure config directory exists
+        mappings_file.parent.mkdir(parents=True, exist_ok=True)
+        
         try:
-            with open(mappings_file, 'w') as f:
-                json.dump(self._mappings, f, indent=2)
-            logger.info(f"[ModelMappingManager] Saved {len(self._mappings)} model mappings to {mappings_file}")
+            # Create a copy to avoid holding lock during I/O
+            with self._data_lock:
+                mappings_copy = self._mappings.copy()
+            
+            # Atomic write: write to temp file then rename
+            temp_file = mappings_file.with_suffix('.json.tmp')
+            with open(temp_file, 'w') as f:
+                json.dump(mappings_copy, f, indent=2, sort_keys=True)
+            
+            # Atomic rename (POSIX guarantees atomicity)
+            temp_file.replace(mappings_file)
+            
+            logger.info(
+                "Model mappings saved to file",
+                extra={
+                    "file": str(mappings_file),
+                    "mapping_count": len(mappings_copy)
+                }
+            )
         except Exception as e:
-            logger.error(f"[ModelMappingManager] Failed to save model mappings: {e}")
+            logger.error(
+                "Failed to save model mappings",
+                extra={
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "file": str(mappings_file)
+                }
+            )
     
     def get_mapping(self, index_name: str) -> List[str]:
-        """Get model configuration for an index."""
-        return self._mappings.get(index_name, ["MISSING_CONFIG"])
+        """Get model configuration for an index (thread-safe)."""
+        with self._data_lock:
+            return self._mappings.get(index_name, ["MISSING_CONFIG"])
     
     def has_mapping(self, index_name: str) -> bool:
-        """Check if an index has a mapping."""
-        return index_name in self._mappings
+        """Check if an index has a mapping (thread-safe)."""
+        with self._data_lock:
+            return index_name in self._mappings
     
     def store_mapping(self, index_name: str, model_configs: List[str]):
-        """Store model configuration mapping for an index."""
-        with self._lock:
+        """Store model configuration mapping for an index (thread-safe)."""
+        with self._data_lock:
             self._mappings[index_name] = model_configs
-            self._save_mappings()
-            logger.info(f"[ModelMappingManager] Stored model mapping: {index_name} -> {model_configs}")
+            self._save_mappings()  # Save inside lock to ensure consistency
+            logger.info(
+                "Model mapping stored",
+                extra={
+                    "index_name": index_name,
+                    "model_configs": model_configs,
+                    "total_mappings": len(self._mappings)
+                }
+            )
     
     def remove_mapping(self, index_name: str):
-        """Remove model configuration mapping for an index."""
-        with self._lock:
+        """Remove model configuration mapping for an index (thread-safe)."""
+        with self._data_lock:
             if index_name in self._mappings:
-                del self._mappings[index_name]
-                self._save_mappings()
-                logger.info(f"[ModelMappingManager] Removed model mapping for: {index_name}")
+                removed_config = self._mappings.pop(index_name)
+                self._save_mappings()  # Save inside lock to ensure consistency
+                logger.info(
+                    "Model mapping removed",
+                    extra={
+                        "index_name": index_name,
+                        "removed_config": removed_config,
+                        "remaining_mappings": len(self._mappings)
+                    }
+                )
             else:
-                logger.warning(f"[ModelMappingManager] No mapping found for index '{index_name}' to remove")
+                logger.warning(
+                    "Attempted to remove non-existent mapping",
+                    extra={"index_name": index_name}
+                )
     
     def get_all_mappings(self) -> Dict[str, List[str]]:
-        """Get all model mappings."""
-        return self._mappings.copy()
+        """Get a copy of all model mappings (thread-safe)."""
+        with self._data_lock:
+            return self._mappings.copy()
     
     def reload_from_file(self):
-        """Reload mappings from file (for manual refresh)."""
-        with self._lock:
-            logger.info("[ModelMappingManager] Reloading mappings from file...")
+        """Reload mappings from file (thread-safe, for manual refresh)."""
+        with self._data_lock:
+            logger.info("Reloading model mappings from file")
+            old_count = len(self._mappings)
             self._load_mappings()
+            new_count = len(self._mappings)
+            logger.info(
+                "Model mappings reloaded",
+                extra={
+                    "old_count": old_count,
+                    "new_count": new_count,
+                    "changed": old_count != new_count
+                }
+            )
 
 # Global instance - but now it's properly synchronized
 _mapping_manager = ModelMappingManager()
@@ -201,9 +303,18 @@ class ConfigurableFeatureExtractor:
         self.models = {}
         self.processors = {}
         self.model_configs = {}
+        self._optimal_batch_size = None  # Cache for calculated batch size
         
-        logger.info(f"Initializing configurable feature extractor on {self.device}")
-        logger.info(f"Models to load: {model_configs}")
+        logger.info(
+            "Initializing configurable feature extractor",
+            extra={
+                "device": str(self.device),
+                "device_type": self.device.type,
+                "model_count": len(model_configs),
+                "models": model_configs,
+                "feature_fusion": feature_fusion
+            }
+        )
         
         # Load each specified model - NO SILENT SKIPS!
         failed_models = []
@@ -255,43 +366,134 @@ class ConfigurableFeatureExtractor:
         
         # Calculate total feature dimension
         self.total_feature_dim = sum(config.feature_dim for config in self.model_configs.values())
-        logger.info(f"Total feature dimension: {self.total_feature_dim}")
         
         # Initialize fusion weights
         if feature_fusion == "weighted_concat" and len(self.model_configs) > 1:
             # Equal weights for simplicity, can be optimized later
             weight_per_model = 1.0 / len(self.model_configs)
             self.fusion_weights = {key: weight_per_model for key in self.model_configs.keys()}
+        
+        logger.info(
+            "Feature extractor initialized successfully",
+            extra={
+                "loaded_models": list(self.model_configs.keys()),
+                "total_feature_dimension": self.total_feature_dim,
+                "fusion_weights": getattr(self, 'fusion_weights', None)
+            }
+        )
+    
+    def _calculate_optimal_batch_size(self) -> int:
+        """Calculate optimal batch size based on available hardware resources.
+        
+        Returns:
+            Recommended batch size for feature extraction
+        """
+        if self._optimal_batch_size is not None:
+            return self._optimal_batch_size
+        
+        try:
+            if self.device.type == 'cuda':
+                # Calculate based on GPU memory
+                import torch
+                if torch.cuda.is_available():
+                    # Get GPU memory in GB
+                    gpu_memory_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+                    
+                    # Estimate based on GPU memory and model size
+                    # Conservative estimates:
+                    # - Small models (< 500D): 32 batch size per 8GB
+                    # - Medium models (500-1000D): 16 batch size per 8GB
+                    # - Large models (> 1000D): 8 batch size per 8GB
+                    
+                    if self.total_feature_dim < 500:
+                        base_batch = 32
+                    elif self.total_feature_dim < 1000:
+                        base_batch = 16
+                    else:
+                        base_batch = 8
+                    
+                    # Scale with available memory
+                    memory_scale = max(1, int(gpu_memory_gb / 8))
+                    optimal_batch = base_batch * memory_scale
+                    
+                    # Clamp to reasonable range
+                    optimal_batch = min(64, max(4, optimal_batch))
+                    
+                    logger.info(
+                        "Calculated optimal GPU batch size",
+                        extra={
+                            "gpu_memory_gb": f"{gpu_memory_gb:.1f}",
+                            "total_feature_dim": self.total_feature_dim,
+                            "optimal_batch_size": optimal_batch
+                        }
+                    )
+                    self._optimal_batch_size = optimal_batch
+                    return optimal_batch
+                    
+            # CPU or fallback
+            # Conservative batch size for CPU
+            if self.total_feature_dim < 500:
+                cpu_batch = 8
+            elif self.total_feature_dim < 1000:
+                cpu_batch = 4
+            else:
+                cpu_batch = 2
+            
+            logger.info(
+                "Using CPU batch size",
+                extra={
+                    "total_feature_dim": self.total_feature_dim,
+                    "optimal_batch_size": cpu_batch
+                }
+            )
+            self._optimal_batch_size = cpu_batch
+            return cpu_batch
+            
+        except Exception as e:
+            logger.warning(
+                "Failed to calculate optimal batch size, using default",
+                extra={"error": str(e), "default_batch_size": 8}
+            )
+            self._optimal_batch_size = 8
+            return 8
     
     def _load_dinov2_model(self, model_key: str, config: ModelConfig):
         """Load a DINOv2 model variant."""
+        logger.info(f"Loading DINOv2 model: {config.model_name}")
         self.processors[model_key] = AutoImageProcessor.from_pretrained(config.model_name)
         self.models[model_key] = AutoModel.from_pretrained(config.model_name).to(self.device)
         self.models[model_key].eval()
+        logger.info(f"✓ DINOv2 model loaded: {model_key}")
     
     def _load_clip_model(self, model_key: str, config: ModelConfig):
         """Load a CLIP model variant."""
+        logger.info(f"Loading CLIP model: {config.model_name}")
         self.processors[model_key] = CLIPProcessor.from_pretrained(config.model_name)
         self.models[model_key] = CLIPVisionModel.from_pretrained(config.model_name).to(self.device)
         self.models[model_key].eval()
+        logger.info(f"✓ CLIP model loaded: {model_key}")
     
     def _load_siglip_model(self, model_key: str, config: ModelConfig):
         """Load a SigLIP model."""
+        logger.info(f"Loading SigLIP model: {config.model_name}")
         # SigLIP uses the same interface as CLIP in transformers
         try:
             from transformers import SiglipVisionModel, SiglipProcessor
             self.processors[model_key] = SiglipProcessor.from_pretrained(config.model_name)
             self.models[model_key] = SiglipVisionModel.from_pretrained(config.model_name).to(self.device)
             self.models[model_key].eval()
+            logger.info(f"✓ SigLIP model loaded: {model_key}")
         except ImportError:
             logger.warning("SigLIP not available in this transformers version, falling back to CLIP interface")
             # Fallback to CLIP interface if SigLIP classes not available
             self.processors[model_key] = CLIPProcessor.from_pretrained(config.model_name)
             self.models[model_key] = CLIPVisionModel.from_pretrained(config.model_name).to(self.device)
             self.models[model_key].eval()
+            logger.info(f"✓ SigLIP model loaded (via CLIP interface): {model_key}")
     
     def _load_eva02_model(self, model_key: str, config: ModelConfig):
         """Load an EVA-02 model."""
+        logger.info(f"Loading EVA-02 model: {config.model_name}")
         # EVA-02 through timm - requires special handling
         try:
             import timm
@@ -303,6 +505,7 @@ class ConfigurableFeatureExtractor:
             self.models[model_key].eval()
             # EVA-02 doesn't need a separate processor, we'll handle preprocessing manually
             self.processors[model_key] = None
+            logger.info(f"✓ EVA-02 model loaded: {model_key}")
         except ImportError:
             logger.error("timm library required for EVA-02 models")
             raise
@@ -421,13 +624,13 @@ class ConfigurableFeatureExtractor:
     
     @torch.no_grad()
     def extract_features_batch(self, images: List[Union[str, Path, Image.Image]], 
-                              max_batch_size: int = 16) -> List[List[float]]:
+                              max_batch_size: int = None) -> List[List[float]]:
         """
         Extract features from a batch of images for better performance.
         
         Args:
             images: List of image paths or PIL Images
-            max_batch_size: Maximum number of images to process at once
+            max_batch_size: Maximum number of images to process at once (auto-calculated if None)
             
         Returns:
             List of feature vectors for each image
@@ -435,8 +638,22 @@ class ConfigurableFeatureExtractor:
         if not images:
             return []
         
+        # Auto-calculate optimal batch size if not provided
+        if max_batch_size is None:
+            max_batch_size = self._calculate_optimal_batch_size()
+        
         results = []
         total_batches = (len(images) + max_batch_size - 1) // max_batch_size
+        
+        logger.info(
+            "Starting batch feature extraction",
+            extra={
+                "total_images": len(images),
+                "batch_size": max_batch_size,
+                "total_batches": total_batches,
+                "device": str(self.device)
+            }
+        )
         
         for batch_idx in range(total_batches):
             start_idx = batch_idx * max_batch_size

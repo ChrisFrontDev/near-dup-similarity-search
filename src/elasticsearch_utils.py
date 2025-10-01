@@ -3,6 +3,7 @@
 import json
 import logging
 from typing import List, Dict, Any, Optional, Tuple
+from dataclasses import dataclass
 from elasticsearch import Elasticsearch
 from elasticsearch.helpers import streaming_bulk
 import numpy as np
@@ -11,6 +12,16 @@ from .config import settings
 from .es_client_factory import create_elasticsearch_client, verify_elasticsearch_connection
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class BatchResult:
+    """Result of a batch indexing operation for a single document."""
+    document_id: Optional[str]
+    success: bool
+    image_path: str
+    error: Optional[str] = None
+    error_type: Optional[str] = None
 
 
 class ElasticsearchVectorStore:
@@ -174,25 +185,36 @@ class ElasticsearchVectorStore:
         result = self.es.index(index=self.index_name, body=doc, refresh=refresh)
         doc_id = result['_id']
         
-        logger.debug(f"Added features for {image_path} with ID {doc_id}")
+        logger.debug(
+            "Added image features to index",
+            extra={
+                "document_id": doc_id,
+                "image_path": image_path,
+                "image_name": os.path.basename(image_path),
+                "feature_dimension": len(features),
+                "refresh": refresh
+            }
+        )
         return doc_id
     
     def add_batch_features(self, 
-                          image_data: List[Tuple[str, np.ndarray, Dict[str, Any]]]) -> List[str]:
-        """Add multiple image features in batch with real document IDs.
+                          image_data: List[Tuple[str, np.ndarray, Dict[str, Any]]]) -> List[BatchResult]:
+        """Add multiple image features in batch with detailed results.
         
         Args:
             image_data: List of (image_path, features, metadata) tuples
             
         Returns:
-            List of document IDs (real Elasticsearch IDs or None for failures)
+            List of BatchResult objects with detailed success/failure information
         """
         import os
         from datetime import datetime
         from elasticsearch.helpers import streaming_bulk
         
-        # Prepare bulk actions
+        # Prepare bulk actions with path tracking
         actions = []
+        image_paths = []
+        
         for image_path, features, metadata in image_data:
             doc = {
                 "_index": self.index_name,
@@ -205,15 +227,16 @@ class ElasticsearchVectorStore:
                 }
             }
             actions.append(doc)
+            image_paths.append(image_path)
         
         # Execute bulk operation with streaming_bulk to get real document IDs
-        doc_ids = []
+        results = []
         success_count = 0
         failed_count = 0
         
         try:
             # streaming_bulk returns (success, info) for each document
-            for success, info in streaming_bulk(
+            for idx, (success, info) in enumerate(streaming_bulk(
                 self.es,
                 actions,
                 chunk_size=1000,  # Process 1000 docs at a time
@@ -221,30 +244,73 @@ class ElasticsearchVectorStore:
                 request_timeout=120,
                 raise_on_error=False,  # Don't stop on individual failures
                 raise_on_exception=False
-            ):
+            )):
+                image_path = image_paths[idx] if idx < len(image_paths) else "unknown"
+                
                 if success:
                     # Extract the real Elasticsearch document ID
                     doc_id = info['index']['_id']
-                    doc_ids.append(doc_id)
+                    results.append(BatchResult(
+                        document_id=doc_id,
+                        success=True,
+                        image_path=image_path
+                    ))
                     success_count += 1
                 else:
                     # Document failed to index
-                    doc_ids.append(None)
-                    failed_count += 1
-                    # Log the error details
                     error_info = info.get('index', {})
-                    error_msg = error_info.get('error', 'Unknown error')
-                    logger.warning(f"Failed to index document: {error_msg}")
+                    error_msg = str(error_info.get('error', 'Unknown error'))
+                    error_type = error_info.get('error', {}).get('type', 'unknown') if isinstance(error_info.get('error'), dict) else 'unknown'
+                    
+                    results.append(BatchResult(
+                        document_id=None,
+                        success=False,
+                        image_path=image_path,
+                        error=error_msg,
+                        error_type=error_type
+                    ))
+                    failed_count += 1
+                    
+                    logger.warning(
+                        "Failed to index document",
+                        extra={
+                            "image_path": image_path,
+                            "error_type": error_type,
+                            "error": error_msg
+                        }
+                    )
             
-            logger.info(f"Bulk indexed {success_count} documents successfully, {failed_count} failed")
+            logger.info(
+                "Bulk indexing completed",
+                extra={
+                    "success_count": success_count,
+                    "failed_count": failed_count,
+                    "total": len(image_data),
+                    "success_rate": f"{(success_count/len(image_data)*100):.1f}%"
+                }
+            )
             
         except Exception as bulk_error:
-            logger.error(f"Bulk operation failed: {bulk_error}")
-            # Return None for any documents not yet processed
-            while len(doc_ids) < len(image_data):
-                doc_ids.append(None)
+            logger.error(
+                "Bulk operation failed catastrophically",
+                extra={
+                    "error": str(bulk_error),
+                    "error_type": type(bulk_error).__name__,
+                    "processed_count": len(results)
+                }
+            )
+            # Return error results for any documents not yet processed
+            while len(results) < len(image_data):
+                idx = len(results)
+                results.append(BatchResult(
+                    document_id=None,
+                    success=False,
+                    image_path=image_paths[idx] if idx < len(image_paths) else "unknown",
+                    error=str(bulk_error),
+                    error_type=type(bulk_error).__name__
+                ))
         
-        return doc_ids
+        return results
     
     def force_refresh(self):
         """Force refresh the index to make documents searchable immediately."""
