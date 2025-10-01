@@ -325,19 +325,6 @@ def test_cache_endpoints(base_url):
         print_test(f"POST /clear-cache - Error: {e}", "fail")
         failed += 1
     
-    # Test /rebuild-indexes
-    try:
-        response = requests.post(f"{base_url}/rebuild-indexes")
-        if response.status_code == 200:
-            result = response.json()
-            print_test("POST /rebuild-indexes - Rebuild LSH indexes", "pass")
-            passed += 1
-        else:
-            print_test(f"POST /rebuild-indexes - Status {response.status_code}", "fail")
-            failed += 1
-    except Exception as e:
-        print_test(f"POST /rebuild-indexes - Error: {e}", "fail")
-        failed += 1
     
     print(f"\n{Colors.BOLD}Cache Management Endpoints: {passed} passed, {failed} failed{Colors.END}")
     return failed == 0

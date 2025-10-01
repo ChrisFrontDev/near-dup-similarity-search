@@ -279,8 +279,6 @@ curl "http://localhost:8001/duplicates?threshold=0.95"
   - Parameters: `index_name` (path), `confirm=true` (query)
 
 ### ⚙️ Maintenance
-- **`POST /rebuild-indexes`** - Rebuild indexes (ES HNSW handles this automatically)
-  - Returns: success confirmation
 - **`POST /clear-cache`** - Clear search results cache
   - Returns: success confirmation
 

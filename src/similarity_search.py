@@ -380,11 +380,6 @@ class SimilaritySearchEngine:
             }
         }
 
-    def rebuild_indexes(self) -> Dict[str, bool]:
-        """No indexes to rebuild - ES HNSW is automatic!"""
-        logger.info("✅ ES HNSW indexes are automatic - nothing to rebuild")
-        return {'hnsw_index': True, 'message': 'ES HNSW handles indexing automatically'}
-
     def find_all_duplicates(self, threshold: float = 0.95, batch_size: int = 100, max_results: int = None) -> List[Dict[str, Any]]:
         """Find all duplicate groups."""
         

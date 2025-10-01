@@ -621,24 +621,6 @@ async def get_search_stats():
         raise HTTPException(status_code=500, detail=f"Error getting statistics: {str(e)}")
 
 
-@app.post("/rebuild-indexes")
-async def rebuild_search_indexes():
-    """Rebuild LSH indexes for optimal performance."""
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
-    
-    try:
-        rebuild_results = search_engine.rebuild_indexes()
-        return {
-            "status": "success",
-            "rebuild_results": rebuild_results,
-            "timestamp": time.time()
-        }
-    except Exception as e:
-        logger.error(f"Error rebuilding indexes: {e}")
-        raise HTTPException(status_code=500, detail=f"Error rebuilding indexes: {str(e)}")
-
-
 @app.post("/clear-cache")
 async def clear_search_cache():
     """Clear search results cache."""
