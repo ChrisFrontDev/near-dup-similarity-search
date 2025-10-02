@@ -93,13 +93,16 @@ temp_dir = Path(tempfile.gettempdir()) / "near_dup_search_queries"
 temp_dir.mkdir(exist_ok=True)
 
 # Local development uploads directory (for testing only, production uses S3)
-uploads_dir = Path("temp_uploads")
-uploads_dir.mkdir(exist_ok=True)
+# Use absolute path to ensure it works regardless of current working directory
+PROJECT_ROOT = Path(__file__).parent.parent.resolve()
+uploads_dir = PROJECT_ROOT / "temp_uploads"
+uploads_dir.mkdir(parents=True, exist_ok=True)
+logger.info(f"Upload directory configured at: {uploads_dir}")
 
-# Mount static files
-app.mount("/dataset", StaticFiles(directory="dataset"), name="dataset")
-app.mount("/temp_uploads", StaticFiles(directory="temp_uploads"), name="uploads")
-app.mount("/static", StaticFiles(directory="static"), name="static")
+# Mount static files (using absolute paths)
+app.mount("/dataset", StaticFiles(directory=str(PROJECT_ROOT / "dataset")), name="dataset")
+app.mount("/temp_uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
+app.mount("/static", StaticFiles(directory=str(PROJECT_ROOT / "static")), name="static")
 
 
 def validate_index_configuration(index_manager: ESIndexManager) -> str:
@@ -351,15 +354,25 @@ async def upload_image(
     # Save to temp uploads directory (local dev only)
     upload_category = category or "dev"
     upload_path = uploads_dir / upload_category
-    upload_path.mkdir(parents=True, exist_ok=True)
+    
+    # Ensure upload directory exists
+    try:
+        upload_path.mkdir(parents=True, exist_ok=True)
+        logger.info(f"Upload path ensured: {upload_path}")
+    except Exception as mkdir_error:
+        logger.error(f"Failed to create upload directory {upload_path}: {mkdir_error}")
+        raise HTTPException(status_code=500, detail=f"Failed to create upload directory: {mkdir_error}")
     
     final_path = upload_path / safe_filename
+    logger.info(f"Saving uploaded file to: {final_path}")
     
     try:
         # Save uploaded file (already read into file_content)
         with open(final_path, "wb") as file_object:
             file_object.write(file_content)
+        logger.info(f"Successfully saved file: {final_path}")
     except Exception as e:
+        logger.error(f"Failed to save file {final_path}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to save file: {e}")
 
     try:
