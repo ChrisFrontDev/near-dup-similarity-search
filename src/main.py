@@ -615,7 +615,7 @@ async def search_similar_images(
         logger.info(
             "Processing search query",
             extra={
-                "filename": file.filename,
+                "query_filename": file.filename,
                 "k": k,
                 "min_score": min_score,
                 "metadata": query_metadata
@@ -634,13 +634,13 @@ async def search_similar_images(
             logger.error(
                 "Vector search failed",
                 extra={
-                    "filename": file.filename,
+                    "query_filename": file.filename,
                     "error": str(search_error)
                 }
             )
             raise VectorSearchError(
                 "Failed to perform similarity search",
-                details={"filename": file.filename}
+                details={"query_filename": file.filename}
             )
         
         # Security: Add validated static URLs to results
@@ -672,7 +672,7 @@ async def search_similar_images(
         logger.info(
             "Search completed successfully",
             extra={
-                "filename": file.filename,
+                "query_filename": file.filename,
                 "results_count": len(results),
                 "search_type": search_type
             }
@@ -696,7 +696,7 @@ async def search_similar_images(
     except FeatureExtractionError as e:
         logger.error(
             "Feature extraction failed",
-            extra={"filename": file.filename, "error": str(e)}
+            extra={"query_filename": file.filename, "error": str(e)}
         )
         raise HTTPException(
             status_code=422,
@@ -707,7 +707,7 @@ async def search_similar_images(
     except Exception as e:
         logger.exception(
             "Unexpected error during search",
-            extra={"filename": file.filename}
+            extra={"query_filename": file.filename}
         )
         raise HTTPException(
             status_code=500,
