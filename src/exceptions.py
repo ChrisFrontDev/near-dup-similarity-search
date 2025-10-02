@@ -146,3 +146,4 @@ def get_http_status_code(exception: Exception) -> int:
     """
     return ERROR_CODES.get(type(exception), 500)
 
+

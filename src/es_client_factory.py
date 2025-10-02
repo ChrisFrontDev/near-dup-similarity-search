@@ -114,3 +114,4 @@ def verify_elasticsearch_connection(client: Elasticsearch) -> bool:
         )
         raise ConnectionError(f"Could not connect to Elasticsearch: {str(e)}")
 
+
