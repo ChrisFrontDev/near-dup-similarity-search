@@ -1021,18 +1021,11 @@ async def search_similar_images_s3(
         
         # Search for similar images
         results = search_engine.search_similar(
-            image_path=local_file,
+            query_image_path=local_file,
             k=k,
-            min_score=min_score
+            min_score=min_score,
+            category_filter=category_filter if category_filter else None
         )
-        
-        # Apply category filter if specified
-        if category_filter:
-            results = [
-                r for r in results 
-                if r.get('metadata', {}).get('category') == category_filter
-            ]
-            logger.info(f"Applied category filter '{category_filter}', {len(results)} results remain")
         
         # Get search type from metadata
         search_type = "1-to-N (ES HNSW)"
