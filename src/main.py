@@ -695,7 +695,12 @@ async def search_similar_images(
     min_score: float = Form(0.7, description="Minimum similarity score"),
     category_filter: Optional[str] = Form(None, description="Filter by category")
 ):
-    """Search for similar images using ES HNSW."""
+    """
+    Search for similar images using ES HNSW (1-to-N comparison).
+    
+    Compares the uploaded query image against all images in the database.
+    Returns the top K most similar images.
+    """
     
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
@@ -825,21 +830,63 @@ async def search_similar_images(
 
 @app.get("/duplicates")
 async def find_duplicates(
-    threshold: float = Query(0.95, description="Similarity threshold for duplicates"),
-    batch_size: int = Query(100, description="Batch size for processing"),
-    max_results: int = Query(None, description="Maximum results per image")
+    threshold: float = Query(0.95, description="Similarity threshold for duplicates (0.0-1.0)"),
+    batch_size: int = Query(1000, description="Batch size for scroll processing"),
+    max_results: int = Query(None, description="Maximum results per image (ES query method only)"),
+    use_clustering: Optional[bool] = Query(None, description="Force clustering (True) or ES queries (False). None=auto-detect"),
+    hours: Optional[int] = Query(None, description="Filter by last N hours"),
+    days: Optional[int] = Query(None, description="Filter by last N days"),
+    start_date: Optional[str] = Query(None, description="Filter start date (ISO format: 2024-01-01)"),
+    end_date: Optional[str] = Query(None, description="Filter end date (ISO format: 2024-12-31)"),
+    category: Optional[str] = Query(None, description="Filter by category metadata")
 ):
-    """Find duplicate images using ES HNSW."""
+    """
+    Find duplicate images across entire dataset (N-to-N comparison).
+    
+    Compares ALL images in the database against ALL images to find duplicate groups.
+    This is fundamentally different from /search which compares ONE query image
+    against the database (1-to-N comparison).
+    
+    Automatically uses clustering for datasets >= 5,000 images for better performance.
+    
+    Examples:
+        - Find all duplicates: /duplicates
+        - Last 24 hours: /duplicates?hours=24
+        - Last 7 days: /duplicates?days=7
+        - Specific category: /duplicates?category=product
+        - Combined: /duplicates?days=7&category=fashion&threshold=0.90
+    """
     
     if search_engine is None:
         raise HTTPException(status_code=500, detail="Search engine not initialized")
     
     try:
-        # Find duplicates using ES HNSW
-        duplicates = search_engine.find_all_duplicates(
+        # Build time filter
+        time_filter = None
+        if hours is not None:
+            time_filter = {"hours": hours}
+        elif days is not None:
+            time_filter = {"days": days}
+        elif start_date or end_date:
+            time_filter = {}
+            if start_date:
+                time_filter["start"] = start_date
+            if end_date:
+                time_filter["end"] = end_date
+        
+        # Build metadata filters
+        metadata_filters = None
+        if category:
+            metadata_filters = {"category": category}
+        
+        # Find duplicates with filters
+        duplicates = search_engine.find_duplicates(
             threshold=threshold,
             batch_size=batch_size,
-            max_results=max_results
+            max_results_per_image=max_results,
+            use_clustering=use_clustering,
+            time_filter=time_filter,
+            metadata_filters=metadata_filters
         )
         
         # Security: Add validated static URLs to results
@@ -871,16 +918,25 @@ async def find_duplicates(
         except Exception:
             models_used = ["Unknown"]
         
+        # Count total images in duplicate groups
+        total_images = sum(len(group) for group in duplicates)
+        
         return {
             "threshold": threshold,
             "duplicate_groups": len(duplicates),
+            "total_images_in_groups": total_images,
             "duplicates": duplicates,
             "models_used": models_used,
+            "filters_applied": {
+                "time_filter": time_filter,
+                "category": category,
+                "metadata_filters": metadata_filters
+            },
+            "method_used": "clustering" if (use_clustering or (use_clustering is None and total_images >= 5000)) else "es_queries",
             "max_results_per_image": max_results,
             "batch_size": batch_size,
             "search_method": "es_hnsw",
-            "performance_level": "MAXIMUM",
-            "engine_type": "ES_HNSW"
+            "performance_level": "OPTIMIZED"
         }
     
     except Exception as e:
