@@ -300,7 +300,7 @@ async def get_homepage():
 @app.get("/health")
 async def health_check():
     """Simple health check endpoint."""
-    return True
+    return {"status": "healthy"}
 
 
 @app.get("/health/status")
