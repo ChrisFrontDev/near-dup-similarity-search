@@ -964,6 +964,126 @@ async def search_similar_images(
             temp_path.unlink()
 
 
+@app.post("/search-s3")
+async def search_similar_images_s3(
+    s3_url: str = Form(..., description="S3 URL of the query image"),
+    k: int = Form(10, description="Number of results to return"),
+    min_score: float = Form(0.7, description="Minimum similarity score"),
+    category_filter: Optional[str] = Form(None, description="Filter by category"),
+    search_engine: SimilaritySearchEngine = Depends(get_healthy_search_engine)
+):
+    """
+    Search for similar images using an S3 URL as the query.
+    
+    Downloads the image from S3 temporarily, extracts features, and searches
+    for similar images in the index.
+    
+    Args:
+        s3_url: S3 URL of the query image (e.g., s3://bucket/path/image.jpg)
+        k: Number of results to return
+        min_score: Minimum similarity score (0.0-1.0)
+        category_filter: Optional category filter
+        search_engine: Search engine with health check (injected via DI)
+    
+    Example:
+        curl -X POST "http://localhost:8000/search-s3" \\
+          -F "s3_url=s3://my-bucket/query-image.jpg" \\
+          -F "k=5" \\
+          -F "min_score=0.8"
+    
+    Returns:
+        Search results with similar images
+    """
+    # Validate S3 URL
+    if not is_s3_url(s3_url):
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Invalid S3 URL format: {s3_url}. Expected s3://bucket/key"
+        )
+    
+    local_file = None
+    try:
+        # Download from S3 to temporary location
+        logger.info(f"Downloading query image from S3: {s3_url}")
+        local_file = download_from_s3(s3_url)
+        
+        # Extract query image metadata
+        query_metadata = extract_image_metadata(local_file)
+        logger.info(
+            "Processing S3 search query",
+            extra={
+                "s3_url": s3_url,
+                "k": k,
+                "min_score": min_score,
+                "metadata": query_metadata
+            }
+        )
+        
+        # Search for similar images
+        results = search_engine.search_similar(
+            image_path=local_file,
+            k=k,
+            min_score=min_score
+        )
+        
+        # Apply category filter if specified
+        if category_filter:
+            results = [
+                r for r in results 
+                if r.get('metadata', {}).get('category') == category_filter
+            ]
+            logger.info(f"Applied category filter '{category_filter}', {len(results)} results remain")
+        
+        # Get search type from metadata
+        search_type = "1-to-N (ES HNSW)"
+        features_used = search_engine.feature_extractor.get_model_info()['models'] if hasattr(search_engine.feature_extractor, 'get_model_info') else []
+        
+        # Get dataset size
+        try:
+            stats = search_engine.get_stats()
+            dataset_size = stats.get('dataset_size', 'unknown')
+        except:
+            dataset_size = 'unknown'
+        
+        logger.info(
+            "S3 search completed successfully",
+            extra={
+                "s3_url": s3_url,
+                "results_count": len(results),
+                "search_type": search_type
+            }
+        )
+        
+        return {
+            "query_s3_url": s3_url,
+            "results_count": len(results),
+            "results": results,
+            "search_type": search_type,
+            "features_used": features_used,
+            "similarity_metric": "cosine",
+            "k_limit": k,
+            "min_score": min_score,
+            "search_method": "es_hnsw",
+            "dataset_size": dataset_size,
+            "performance_optimized": True,
+            "engine_type": "ES_HNSW"
+        }
+    
+    except (FeatureExtractionError, VectorSearchError):
+        # Custom exceptions are handled by the global exception handler
+        raise
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=f"S3 file not found: {str(e)}")
+    except Exception as e:
+        logger.error(f"Error processing S3 search: {e}")
+        raise HTTPException(status_code=500, detail=f"Error processing S3 search: {str(e)}")
+    finally:
+        # Clean up temporary downloaded file
+        if local_file and local_file.exists():
+            local_file.unlink()
+            logger.debug(f"Cleaned up temporary file: {local_file}")
+
+
 @app.get("/duplicates")
 async def find_duplicates(
     threshold: float = Query(0.95, description="Similarity threshold for duplicates (0.0-1.0)"),

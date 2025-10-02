@@ -148,8 +148,38 @@ function initializeSearch() {
         }
     });
     
+    // Initialize search mode toggle (File Upload vs S3 URL)
+    initializeSearchModeToggle();
+    
     // Initialize advanced options toggle
     initializeAdvancedSearchOptions();
+}
+
+function initializeSearchModeToggle() {
+    const fileSearchBtn = document.getElementById('fileSearchBtn');
+    const s3SearchBtn = document.getElementById('s3SearchBtn');
+    const queryImage = document.getElementById('queryImage');
+    const queryS3Url = document.getElementById('queryS3Url');
+    
+    if (fileSearchBtn && s3SearchBtn) {
+        fileSearchBtn.addEventListener('click', function() {
+            // Switch to file upload mode
+            fileSearchBtn.classList.add('active');
+            s3SearchBtn.classList.remove('active');
+            queryImage.classList.remove('hidden');
+            queryS3Url.classList.add('hidden');
+            queryS3Url.value = ''; // Clear S3 URL
+        });
+        
+        s3SearchBtn.addEventListener('click', function() {
+            // Switch to S3 URL mode
+            s3SearchBtn.classList.add('active');
+            fileSearchBtn.classList.remove('active');
+            queryS3Url.classList.remove('hidden');
+            queryImage.classList.add('hidden');
+            queryImage.value = ''; // Clear file input
+        });
+    }
 }
 
 function initializeAdvancedSearchOptions() {
@@ -217,6 +247,7 @@ async function checkLSHAvailability() {
 // Perform similarity search
 async function performSearch() {
     const queryImage = document.getElementById('queryImage').files[0];
+    const queryS3Url = document.getElementById('queryS3Url').value.trim();
     const maxResultsInput = document.getElementById('maxResults');
     const unlimitedResults = document.getElementById('unlimitedResults').checked;
     const maxResults = unlimitedResults ? null : parseInt(maxResultsInput.value);
@@ -227,8 +258,18 @@ async function performSearch() {
     
     // ES HNSW is always enabled - no configuration needed
     
-    if (!queryImage) {
-        showToast('Please select a query image', 'warning');
+    // Check which mode is active
+    const isS3Mode = queryS3Url && !queryImage;
+    const isFileMode = queryImage && !queryS3Url;
+    
+    if (!isS3Mode && !isFileMode) {
+        showToast('Please select a query image or provide an S3 URL', 'warning');
+        return;
+    }
+    
+    // Validate S3 URL if in S3 mode
+    if (isS3Mode && !queryS3Url.startsWith('s3://')) {
+        showToast('Invalid S3 URL. Must start with s3://', 'warning');
         return;
     }
     
@@ -246,7 +287,8 @@ async function performSearch() {
     }
     
     
-    showProgressiveLoading('Searching for similar images...', [
+    const loadingMessage = isS3Mode ? 'Downloading and analyzing S3 image...' : 'Searching for similar images...';
+    showProgressiveLoading(loadingMessage, [
         'Extracting image features...',
         'Searching with ES HNSW...',
         'Ranking results...'
@@ -258,15 +300,34 @@ async function performSearch() {
             URL.revokeObjectURL(queryImageInfo.url);
         }
         
-        // Store query image info for comparison view
-        queryImageInfo = {
-            file: queryImage,
-            name: queryImage.name,
-            url: URL.createObjectURL(queryImage)
-        };
-        
         const formData = new FormData();
-        formData.append('file', queryImage);
+        let endpoint = '/search';
+        
+        if (isS3Mode) {
+            // S3 Mode
+            formData.append('s3_url', queryS3Url);
+            endpoint = '/search-s3';
+            
+            // Store query info for display
+            queryImageInfo = {
+                s3_url: queryS3Url,
+                name: queryS3Url.split('/').pop(),
+                isS3: true
+            };
+        } else {
+            // File Upload Mode
+            formData.append('file', queryImage);
+            
+            // Store query image info for comparison view
+            queryImageInfo = {
+                file: queryImage,
+                name: queryImage.name,
+                url: URL.createObjectURL(queryImage),
+                isS3: false
+            };
+        }
+        
+        // Add common parameters
         if (maxResults !== null) {
             formData.append('k', maxResults);
         }
@@ -280,7 +341,7 @@ async function performSearch() {
         
         // Note: ES HNSW is always used - no additional parameters needed
         
-        const response = await fetch('/search', {
+        const response = await fetch(endpoint, {
             method: 'POST',
             body: formData
         });
