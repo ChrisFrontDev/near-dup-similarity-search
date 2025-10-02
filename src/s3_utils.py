@@ -6,40 +6,59 @@ For production use with AWS S3 or S3-compatible storage.
 import logging
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
-# S3 client singleton for reuse across requests
-_s3_client = None
+# S3 client cache for reuse across requests (supports multiple regions)
+_s3_clients = {}
 
-def get_s3_client():
-    """Get or create S3 client with proper configuration."""
-    global _s3_client
-    if _s3_client is None:
+def get_s3_client(region: Optional[str] = None):
+    """
+    Get or create S3 client with proper configuration.
+    
+    Args:
+        region: AWS region (if None, uses default from settings)
+        
+    Returns:
+        Configured boto3 S3 client
+    """
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError:
+        raise ImportError(
+            "boto3 is required for S3 support. Install with: pip install boto3"
+        )
+    
+    # Use settings for default region
+    if region is None:
         try:
-            import boto3
-            from botocore.config import Config
-            
-            # Configure with timeouts and retries
-            config = Config(
-                connect_timeout=10,
-                read_timeout=30,
-                retries={'max_attempts': 3, 'mode': 'standard'}
-            )
-            _s3_client = boto3.client('s3', config=config)
-            logger.info("S3 client initialized with timeout config")
-        except ImportError:
-            raise ImportError(
-                "boto3 is required for S3 support. Install with: pip install boto3"
-            )
-    return _s3_client
+            from .config import settings
+            region = settings.aws_default_region
+        except:
+            region = 'us-east-1'  # Fallback
+    
+    # Cache clients per region
+    cache_key = region or 'default'
+    
+    if cache_key not in _s3_clients:
+        # Configure with timeouts and retries
+        config = Config(
+            connect_timeout=10,
+            read_timeout=30,
+            retries={'max_attempts': 3, 'mode': 'standard'}
+        )
+        _s3_clients[cache_key] = boto3.client('s3', config=config, region_name=region)
+        logger.info(f"S3 client initialized for region: {region}")
+    
+    return _s3_clients[cache_key]
 
 
 def is_s3_url(path: str) -> bool:
     """Check if path is an S3 URL."""
-    if not path:
+    if not path or not isinstance(path, str):
         return False
     
     # s3:// protocol
@@ -48,26 +67,87 @@ def is_s3_url(path: str) -> bool:
     
     # HTTPS S3 URLs
     if path.startswith('https://'):
-        # Must contain s3.amazonaws.com or bucket.s3.amazonaws.com
-        return '.s3.amazonaws.com' in path or '.s3-' in path
+        # Must contain s3.amazonaws.com or bucket.s3.amazonaws.com or bucket.s3.region.amazonaws.com
+        return '.s3.amazonaws.com' in path or '.s3-' in path or '.s3.' in path
     
     return False
 
 
-def download_from_s3(s3_url: str, local_path: Optional[Path] = None, max_size_mb: int = 50) -> Path:
+def _parse_s3_url(s3_url: str) -> Tuple[str, str]:
+    """
+    Parse S3 URL into bucket and key components.
+    
+    Args:
+        s3_url: S3 URL in s3:// or https:// format
+        
+    Returns:
+        Tuple of (bucket, key)
+        
+    Raises:
+        ValueError: If URL format is invalid or missing components
+        
+    Example:
+        >>> bucket, key = _parse_s3_url("s3://my-bucket/path/to/file.jpg")
+        >>> print(bucket, key)
+        'my-bucket' 'path/to/file.jpg'
+    """
+    parsed = urlparse(s3_url)
+    
+    if s3_url.startswith('s3://'):
+        # s3://bucket/path/to/file
+        bucket = parsed.netloc
+        key = parsed.path.lstrip('/')
+    elif 'amazonaws.com' in parsed.netloc and 's3' in parsed.netloc:
+        # HTTPS S3 URLs - various formats:
+        # - https://bucket.s3.amazonaws.com/path/to/file
+        # - https://bucket.s3.region.amazonaws.com/path/to/file
+        # - https://bucket.s3-region.amazonaws.com/path/to/file
+        # - https://s3.region.amazonaws.com/bucket/path/to/file
+        
+        hostname_parts = parsed.netloc.split('.')
+        
+        # Check if bucket is in hostname (bucket.s3.*.amazonaws.com)
+        if hostname_parts[0] != 's3':
+            # Bucket is first part of hostname
+            bucket = hostname_parts[0]
+            key = parsed.path.lstrip('/')
+        else:
+            # Bucket is in path (s3.region.amazonaws.com/bucket/key)
+            path_parts = parsed.path.lstrip('/').split('/', 1)
+            bucket = path_parts[0] if len(path_parts) > 0 else ''
+            key = path_parts[1] if len(path_parts) > 1 else ''
+    else:
+        raise ValueError(f"Invalid S3 URL format: {s3_url}")
+    
+    if not bucket or not key:
+        raise ValueError(f"Could not parse bucket and key from S3 URL: {s3_url}")
+    
+    return bucket, key
+
+
+def download_from_s3(
+    s3_url: str, 
+    local_path: Optional[Path] = None, 
+    max_size_mb: Optional[int] = None,
+    region: Optional[str] = None,
+    validate_content_type: bool = True
+) -> Path:
     """
     Download image from S3 to local temporary file.
     
     Args:
         s3_url: S3 URL (e.g., s3://bucket/path/to/image.jpg or https://...)
         local_path: Optional local path to save to. If None, uses temp file.
-        max_size_mb: Maximum file size in MB (default: 50MB)
+        max_size_mb: Maximum file size in MB (if None, uses settings default)
+        region: AWS region (if None, uses settings default)
+        validate_content_type: Whether to validate Content-Type from S3 metadata
         
     Returns:
         Path to downloaded local file
         
     Raises:
-        ValueError: If file is too large or URL is invalid
+        ValueError: If file is too large, invalid content type, or URL is invalid
+        PermissionError: If access is denied to S3 object
         Exception: If download fails
         
     Example:
@@ -82,31 +162,16 @@ def download_from_s3(s3_url: str, local_path: Optional[Path] = None, max_size_mb
             "boto3 is required for S3 support. Install with: pip install boto3"
         )
     
-    # Parse S3 URL
-    if s3_url.startswith('s3://'):
-        # s3://bucket/path/to/file
-        parsed = urlparse(s3_url)
-        bucket = parsed.netloc
-        key = parsed.path.lstrip('/')
-    elif 's3.amazonaws.com' in s3_url or 's3.' in s3_url:
-        # https://bucket.s3.amazonaws.com/path/to/file
-        # or https://s3.region.amazonaws.com/bucket/path/to/file
-        parsed = urlparse(s3_url)
-        path_parts = parsed.path.lstrip('/').split('/', 1)
-        
-        if 's3.amazonaws.com' in parsed.netloc:
-            # bucket.s3.amazonaws.com format
-            bucket = parsed.netloc.split('.')[0]
-            key = parsed.path.lstrip('/')
-        else:
-            # s3.region.amazonaws.com/bucket/key format
-            bucket = path_parts[0] if len(path_parts) > 0 else ''
-            key = path_parts[1] if len(path_parts) > 1 else ''
-    else:
-        raise ValueError(f"Invalid S3 URL format: {s3_url}")
+    # Get max size from settings if not provided
+    if max_size_mb is None:
+        try:
+            from .config import settings
+            max_size_mb = settings.max_upload_size_mb
+        except:
+            max_size_mb = 50  # Fallback
     
-    if not bucket or not key:
-        raise ValueError(f"Could not parse bucket and key from S3 URL: {s3_url}")
+    # Parse S3 URL using helper function
+    bucket, key = _parse_s3_url(s3_url)
     
     # Create local path if not provided
     if local_path is None:
@@ -118,25 +183,40 @@ def download_from_s3(s3_url: str, local_path: Optional[Path] = None, max_size_mb
     
     # Download from S3 with size validation
     try:
-        s3_client = get_s3_client()
+        s3_client = get_s3_client(region=region)
         
-        # Check file size before downloading
+        # Check file size and content type before downloading
         try:
             head_response = s3_client.head_object(Bucket=bucket, Key=key)
             file_size_bytes = head_response['ContentLength']
             file_size_mb = file_size_bytes / (1024 * 1024)
+            content_type = head_response.get('ContentType', '')
             
+            # Validate file size
             if file_size_mb > max_size_mb:
                 raise ValueError(
                     f"File too large: {file_size_mb:.2f}MB exceeds limit of {max_size_mb}MB"
                 )
             
+            # Validate content type if requested
+            if validate_content_type and content_type:
+                valid_types = ['image/jpeg', 'image/png', 'image/bmp', 'image/tiff', 'image/webp', 'image/gif']
+                if not any(ct in content_type.lower() for ct in valid_types):
+                    logger.warning(
+                        f"S3 file has unexpected content type",
+                        extra={"bucket": bucket, "key": key, "content_type": content_type}
+                    )
+                    raise ValueError(
+                        f"Invalid content type: {content_type}. Expected image file."
+                    )
+            
             logger.info(
-                f"S3 file size validated",
+                f"S3 file validated",
                 extra={
                     "bucket": bucket,
                     "key": key,
-                    "size_mb": f"{file_size_mb:.2f}"
+                    "size_mb": f"{file_size_mb:.2f}",
+                    "content_type": content_type
                 }
             )
         except ClientError as e:
@@ -211,17 +291,12 @@ def extract_s3_metadata(s3_url: str) -> dict:
         
     Returns:
         Dictionary with bucket, key, filename
+        
+    Raises:
+        ValueError: If URL format is invalid
     """
-    parsed = urlparse(s3_url)
-    
-    if s3_url.startswith('s3://'):
-        bucket = parsed.netloc
-        key = parsed.path.lstrip('/')
-    else:
-        # HTTPS URL
-        bucket = parsed.netloc.split('.')[0]
-        key = parsed.path.lstrip('/')
-    
+    # Use helper function for consistent parsing
+    bucket, key = _parse_s3_url(s3_url)
     filename = Path(key).name
     
     return {

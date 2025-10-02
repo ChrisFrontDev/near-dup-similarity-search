@@ -9,20 +9,26 @@ Usage:
 """
 
 import argparse
-import boto3
+import os
 import requests
-from tqdm import tqdm
-from pathlib import Path
 import sys
+from pathlib import Path
+from tqdm import tqdm
+
+# Add parent directory to path to import from src
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from src.s3_utils import get_s3_client, is_s3_url
 
 # Default configuration
-API_URL = "http://localhost:8000/index-from-s3"
+API_URL = os.getenv('API_URL', 'http://localhost:8000/index-from-s3')
 DEFAULT_CATEGORY = "s3_indexed"
 
 def list_s3_images(bucket, prefix="", region=None):
     """List all images in S3 bucket with given prefix"""
     try:
-        s3 = boto3.client('s3', region_name=region) if region else boto3.client('s3')
+        # Use centralized S3 client with proper configuration
+        s3 = get_s3_client(region=region)
         paginator = s3.get_paginator('list_objects_v2')
         
         page_iterator = paginator.paginate(
@@ -35,7 +41,12 @@ def list_s3_images(bucket, prefix="", region=None):
         
         print(f"📦 Scanning s3://{bucket}/{prefix}...")
         
+        page_count = 0
         for page in page_iterator:
+            page_count += 1
+            if page_count % 10 == 0:
+                print(f"   Scanned {page_count} pages, found {len(images)} images so far...")
+            
             if 'Contents' in page:
                 for obj in page['Contents']:
                     key = obj['Key']
@@ -53,7 +64,7 @@ def list_s3_images(bucket, prefix="", region=None):
         sys.exit(1)
 
 
-def index_image(s3_url, category=DEFAULT_CATEGORY, check_duplicates=True, api_url=API_URL):
+def index_image(s3_url, category=DEFAULT_CATEGORY, check_duplicates=True, api_url=API_URL, timeout=60):
     """Index a single image from S3"""
     try:
         response = requests.post(
@@ -64,7 +75,7 @@ def index_image(s3_url, category=DEFAULT_CATEGORY, check_duplicates=True, api_ur
                 "check_for_duplicates": check_duplicates,
                 "similarity_threshold": 0.85
             },
-            timeout=60
+            timeout=timeout
         )
         
         if response.status_code == 200:
@@ -78,13 +89,24 @@ def index_image(s3_url, category=DEFAULT_CATEGORY, check_duplicates=True, api_ur
 
 
 def read_urls_from_file(filepath):
-    """Read S3 URLs from a text file (one per line)"""
+    """Read S3 URLs from a text file (one per line) with validation"""
     urls = []
+    invalid_count = 0
+    
     with open(filepath, 'r') as f:
-        for line in f:
+        for line_num, line in enumerate(f, 1):
             line = line.strip()
             if line and not line.startswith('#'):
+                # Validate S3 URL format
+                if not is_s3_url(line):
+                    print(f"⚠️  Line {line_num}: Invalid S3 URL format, skipping: {line}")
+                    invalid_count += 1
+                    continue
                 urls.append(line)
+    
+    if invalid_count > 0:
+        print(f"⚠️  Skipped {invalid_count} invalid URL(s)")
+    
     return urls
 
 
@@ -125,6 +147,8 @@ Examples:
     parser.add_argument('--no-duplicates-check', action='store_true', help='Skip duplicate checking (faster)')
     parser.add_argument('--api-url', default=API_URL, help=f'API endpoint URL (default: {API_URL})')
     parser.add_argument('--limit', type=int, help='Limit number of images to index')
+    parser.add_argument('--dry-run', action='store_true', help='Preview what would be indexed without actually indexing')
+    parser.add_argument('--timeout', type=int, default=60, help='HTTP request timeout in seconds (default: 60)')
     
     args = parser.parse_args()
     
@@ -151,11 +175,29 @@ Examples:
         s3_urls = s3_urls[:args.limit]
         print(f"⚠️  Limited to {args.limit} images")
     
+    # Dry run mode - preview only
+    if args.dry_run:
+        print(f"\n🔍 DRY RUN MODE - Preview of images that would be indexed:\n")
+        print(f"   Category: {args.category}")
+        print(f"   Duplicate check: {'No' if args.no_duplicates_check else 'Yes'}")
+        print(f"   Total count: {len(s3_urls)}\n")
+        
+        preview_count = min(20, len(s3_urls))
+        for i, url in enumerate(s3_urls[:preview_count], 1):
+            print(f"   {i:3d}. {url}")
+        
+        if len(s3_urls) > preview_count:
+            print(f"   ... and {len(s3_urls) - preview_count} more images")
+        
+        print(f"\n✨ Dry run complete. Use without --dry-run to actually index these images.")
+        sys.exit(0)
+    
     # Index images
     print(f"\n🚀 Indexing {len(s3_urls)} images...")
     print(f"   Category: {args.category}")
     print(f"   Duplicate check: {'No' if args.no_duplicates_check else 'Yes'}")
-    print(f"   API URL: {args.api_url}\n")
+    print(f"   API URL: {args.api_url}")
+    print(f"   Timeout: {args.timeout}s\n")
     
     stats = {
         'success': 0,
@@ -169,7 +211,8 @@ Examples:
                 s3_url,
                 category=args.category,
                 check_duplicates=not args.no_duplicates_check,
-                api_url=args.api_url
+                api_url=args.api_url,
+                timeout=args.timeout
             )
             
             if result['success']:
