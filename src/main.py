@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Optional
 import shutil
 import numpy as np
 
-from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form, Request
+from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form, Request, Depends
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -109,6 +109,139 @@ logger.info(f"Upload directory configured at: {uploads_dir}")
 app.mount("/dataset", StaticFiles(directory=str(PROJECT_ROOT / "dataset")), name="dataset")
 app.mount("/temp_uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
 app.mount("/static", StaticFiles(directory=str(PROJECT_ROOT / "static")), name="static")
+
+
+# =============================================================================
+# DEPENDENCY INJECTION PROVIDERS
+# =============================================================================
+# These functions provide dependencies to endpoints via FastAPI's DI system.
+# Benefits:
+# - Eliminates repeated "if None" checks in every endpoint
+# - Makes testing easier (use app.dependency_overrides)
+# - Self-documents what each endpoint needs
+# - Centralizes error handling and lifecycle management
+
+
+def get_search_engine() -> SimilaritySearchEngine:
+    """
+    Dependency provider for the search engine.
+    
+    Returns:
+        The initialized SimilaritySearchEngine instance
+        
+    Raises:
+        HTTPException: 503 if search engine is not initialized
+        
+    Usage:
+        @app.post("/endpoint")
+        async def my_endpoint(
+            engine: SimilaritySearchEngine = Depends(get_search_engine)
+        ):
+            results = engine.search_similar(...)
+            
+    Testing:
+        # Override for testing
+        app.dependency_overrides[get_search_engine] = lambda: mock_engine
+    """
+    if search_engine is None:
+        logger.error("Search engine accessed before initialization")
+        raise HTTPException(
+            status_code=503,
+            detail="Search engine not initialized. Service is starting up, please retry in a moment."
+        )
+    return search_engine
+
+
+def get_index_manager() -> ESIndexManager:
+    """
+    Dependency provider for the index manager.
+    
+    Returns:
+        The initialized ESIndexManager instance
+        
+    Raises:
+        HTTPException: 503 if index manager is not initialized
+        
+    Usage:
+        @app.post("/endpoint")
+        async def my_endpoint(
+            manager: ESIndexManager = Depends(get_index_manager)
+        ):
+            indexes = manager.list_available_indexes()
+    """
+    if index_manager is None:
+        logger.error("Index manager accessed before initialization")
+        raise HTTPException(
+            status_code=503,
+            detail="Index manager not initialized. Service is starting up, please retry in a moment."
+        )
+    return index_manager
+
+
+def get_healthy_search_engine(
+    search_engine: SimilaritySearchEngine = Depends(get_search_engine)
+) -> SimilaritySearchEngine:
+    """
+    Dependency that ensures search engine is not only initialized but also healthy.
+    
+    Performs additional health checks beyond just initialization.
+    
+    Args:
+        search_engine: The search engine (injected dependency)
+        
+    Returns:
+        The healthy search engine
+        
+    Raises:
+        HTTPException: 503 if Elasticsearch is unreachable
+        
+    Usage:
+        Use this for critical endpoints that need guaranteed connectivity.
+    """
+    # Quick ping to Elasticsearch
+    try:
+        if hasattr(search_engine, 'vector_store') and search_engine.vector_store:
+            if not search_engine.vector_store.es.ping():
+                raise HTTPException(
+                    status_code=503,
+                    detail="Elasticsearch cluster unreachable"
+                )
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail=f"Search engine health check failed: {str(e)}"
+        )
+    
+    return search_engine
+
+
+def get_current_index_name(
+    index_manager: ESIndexManager = Depends(get_index_manager)
+) -> str:
+    """
+    Dependency that provides the current index name.
+    
+    Args:
+        index_manager: The index manager (injected dependency)
+        
+    Returns:
+        Current index name
+        
+    Raises:
+        HTTPException: 500 if no current index is set
+    """
+    if not index_manager.current_index:
+        raise HTTPException(
+            status_code=500,
+            detail="No current index configured. Please create or select an index first."
+        )
+    return index_manager.current_index
+
+
+# =============================================================================
+# HELPER FUNCTIONS (used internally, not as dependencies)
+# =============================================================================
 
 
 def validate_index_configuration(index_manager: ESIndexManager) -> str:
@@ -438,17 +571,22 @@ async def upload_image(
     file: UploadFile = File(...),
     category: Optional[str] = Form(None),
     check_for_duplicates: bool = Form(True),
-    similarity_threshold: float = Form(0.85)
+    similarity_threshold: float = Form(0.85),
+    search_engine: SimilaritySearchEngine = Depends(get_search_engine)
 ):
     """
     Upload image and add to index.
     
     Local dev: Saves to temp_uploads/ (temporary, for testing only)
     Production: Use image_path parameter with S3 URL instead
-    """
     
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
+    Args:
+        file: Image file to upload
+        category: Optional category for the image
+        check_for_duplicates: Whether to check for duplicates before adding
+        similarity_threshold: Threshold for duplicate detection
+        search_engine: Search engine (injected via DI)
+    """
 
     # Validate file (size, type)
     file_content = await validate_uploaded_file(file, purpose="upload")
@@ -541,7 +679,8 @@ async def index_image_from_s3(
     category: Optional[str] = Form(None, description="Image category"),
     check_for_duplicates: bool = Form(True),
     similarity_threshold: float = Form(0.85),
-    metadata: Optional[Dict[str, Any]] = Form(None, description="Additional metadata as JSON")
+    metadata: Optional[Dict[str, Any]] = Form(None, description="Additional metadata as JSON"),
+    search_engine: SimilaritySearchEngine = Depends(get_search_engine)
 ):
     """
     Index an image from S3 URL (production workflow).
@@ -549,14 +688,19 @@ async def index_image_from_s3(
     Downloads the image temporarily, extracts features, stores S3 URL in index.
     The image is NOT saved locally - only S3 URL is stored.
     
+    Args:
+        s3_url: S3 URL of the image
+        category: Optional image category
+        check_for_duplicates: Whether to check for duplicates
+        similarity_threshold: Threshold for duplicate detection
+        metadata: Additional metadata as JSON
+        search_engine: Search engine (injected via DI)
+        
     Example:
         curl -X POST "http://localhost:8000/index-from-s3" \\
           -F "s3_url=s3://my-bucket/images/photo.jpg" \\
           -F "category=products"
     """
-    
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
     
     # Validate S3 URL format
     if not is_s3_url(s3_url):
@@ -700,17 +844,24 @@ async def search_similar_images(
     file: UploadFile = File(...),
     k: int = Form(10, description="Number of results to return"),
     min_score: float = Form(0.7, description="Minimum similarity score"),
-    category_filter: Optional[str] = Form(None, description="Filter by category")
+    category_filter: Optional[str] = Form(None, description="Filter by category"),
+    search_engine: SimilaritySearchEngine = Depends(get_healthy_search_engine)
 ):
     """
     Search for similar images using ES HNSW (1-to-N comparison).
     
     Compares the uploaded query image against all images in the database.
     Returns the top K most similar images.
-    """
     
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
+    Args:
+        file: Query image file
+        k: Number of results to return
+        min_score: Minimum similarity score (0.0-1.0)
+        category_filter: Optional category filter
+        search_engine: Search engine with health check (injected via DI)
+    
+    Note: Uses get_healthy_search_engine to ensure Elasticsearch is reachable.
+    """
 
     # Validate file (size, type)
     file_content = await validate_uploaded_file(file, purpose="search")
@@ -828,7 +979,8 @@ async def find_duplicates(
     days: Optional[int] = Query(None, description="Filter by last N days"),
     start_date: Optional[str] = Query(None, description="Filter start date (ISO format: 2024-01-01)"),
     end_date: Optional[str] = Query(None, description="Filter end date (ISO format: 2024-12-31)"),
-    category: Optional[str] = Query(None, description="Filter by category metadata")
+    category: Optional[str] = Query(None, description="Filter by category metadata"),
+    search_engine: SimilaritySearchEngine = Depends(get_search_engine)
 ):
     """
     Find duplicate images across entire dataset (N-to-N comparison).
@@ -839,6 +991,18 @@ async def find_duplicates(
     
     Automatically uses clustering for datasets >= 5,000 images for better performance.
     
+    Args:
+        threshold: Similarity threshold (0.95 = 95% similar)
+        batch_size: Batch size for scroll processing
+        max_results: Max results per image (ES query method only)
+        use_clustering: Force method selection (None=auto-detect)
+        hours: Filter by last N hours
+        days: Filter by last N days
+        start_date: Filter start date (ISO format)
+        end_date: Filter end date (ISO format)
+        category: Filter by category metadata
+        search_engine: Search engine (injected via DI)
+        
     Examples:
         - Find all duplicates: /duplicates
         - Last 24 hours: /duplicates?hours=24
@@ -846,9 +1010,6 @@ async def find_duplicates(
         - Specific category: /duplicates?category=product
         - Combined: /duplicates?days=7&category=fashion&threshold=0.90
     """
-    
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
     
     try:
         # Build time filter
@@ -935,11 +1096,15 @@ async def find_duplicates(
 
 
 @app.get("/stats")
-async def get_search_stats():
-    """Get comprehensive search engine statistics."""
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
+async def get_search_stats(
+    search_engine: SimilaritySearchEngine = Depends(get_search_engine)
+):
+    """
+    Get comprehensive search engine statistics.
     
+    Args:
+        search_engine: Search engine (injected via DI)
+    """
     try:
         stats = search_engine.get_stats()
         return {
@@ -953,11 +1118,15 @@ async def get_search_stats():
 
 
 @app.post("/clear-cache")
-async def clear_search_cache():
-    """Clear search results cache."""
-    if search_engine is None:
-        raise HTTPException(status_code=500, detail="Search engine not initialized")
+async def clear_search_cache(
+    search_engine: SimilaritySearchEngine = Depends(get_search_engine)
+):
+    """
+    Clear search results cache.
     
+    Args:
+        search_engine: Search engine (injected via DI)
+    """
     try:
         search_engine.clear_cache()
         return {
@@ -993,11 +1162,18 @@ async def get_models_api():
 async def create_index(
     index_name: str = Form(...),
     model_configs: str = Form(...),  # JSON string of model list
-    description: str = Form("")
+    description: str = Form(""),
+    index_manager: ESIndexManager = Depends(get_index_manager)
 ):
-    """Create a new index with specified model configuration."""
-    if index_manager is None:
-        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    """
+    Create a new index with specified model configuration.
+    
+    Args:
+        index_name: Name for the new index
+        model_configs: JSON string of model list
+        description: Optional description
+        index_manager: Index manager (injected via DI)
+    """
     
     try:
         # Parse model configs
@@ -1044,11 +1220,15 @@ async def create_index(
 
 # Index management endpoints (simplified)
 @app.get("/indexes")
-async def list_indexes():
-    """List available indexes."""
-    if index_manager is None:
-        raise HTTPException(status_code=500, detail="Index manager not initialized")
+async def list_indexes(
+    index_manager: ESIndexManager = Depends(get_index_manager)
+):
+    """
+    List available indexes.
     
+    Args:
+        index_manager: Index manager (injected via DI)
+    """
     try:
         indexes = index_manager.list_available_indexes()
         
@@ -1090,12 +1270,18 @@ async def list_indexes():
 
 # Minimal HTTP wrappers for ESIndexManager methods (to avoid duplication)
 @app.post("/indexes/switch")
-async def switch_index(index_name: str = Form(...)):
-    """Switch to a different index and reinitialize the search engine."""
-    global search_engine
+async def switch_index(
+    index_name: str = Form(...),
+    index_manager: ESIndexManager = Depends(get_index_manager)
+):
+    """
+    Switch to a different index and reinitialize the search engine.
     
-    if index_manager is None:
-        raise HTTPException(status_code=500, detail="Index manager not initialized")
+    Args:
+        index_name: Name of index to switch to
+        index_manager: Index manager (injected via DI)
+    """
+    global search_engine
     
     # First, switch the index configuration
     success = index_manager.switch_to_index(index_name)
@@ -1160,11 +1346,15 @@ async def switch_index(index_name: str = Form(...)):
         raise HTTPException(status_code=500, detail=f"Failed to reinitialize search engine: {str(e)}")
 
 @app.get("/indexes/info") 
-async def get_index_info():
-    """Minimal wrapper for ESIndexManager.get_index_info()"""
-    if index_manager is None:
-        raise HTTPException(status_code=500, detail="Index manager not initialized")
+async def get_index_info(
+    index_manager: ESIndexManager = Depends(get_index_manager)
+):
+    """
+    Get current index information.
     
+    Args:
+        index_manager: Index manager (injected via DI)
+    """
     info = index_manager.get_index_info()  # Uses current index
     if "error" in info:
         raise HTTPException(status_code=500, detail=info["error"])
@@ -1172,11 +1362,19 @@ async def get_index_info():
     return {"exists": True, **info}
 
 @app.delete("/indexes/{index_name}")
-async def delete_index(index_name: str, confirm: bool = Query(False)):
-    """Minimal wrapper for ESIndexManager.delete_index()"""  
-    if index_manager is None:
-        raise HTTPException(status_code=500, detail="Index manager not initialized")
+async def delete_index(
+    index_name: str,
+    confirm: bool = Query(False),
+    index_manager: ESIndexManager = Depends(get_index_manager)
+):
+    """
+    Delete an index.
     
+    Args:
+        index_name: Name of index to delete
+        confirm: Must be True to actually delete
+        index_manager: Index manager (injected via DI)
+    """
     if not confirm:
         raise HTTPException(status_code=400, detail="Add ?confirm=true to delete")
     
