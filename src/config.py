@@ -1,6 +1,5 @@
 """Configuration settings for the similarity search application."""
 
-import os
 from typing import Optional, List
 try:
     from pydantic_settings import BaseSettings
@@ -89,15 +88,6 @@ class Settings(BaseSettings):
     def max_upload_size_bytes(self) -> int:
         """Get max upload size in bytes."""
         return self.max_upload_size_mb * 1024 * 1024
-    
-    def configure_aws_environment(self) -> None:
-        """Configure AWS environment variables from settings."""
-        if self.aws_access_key_id:
-            os.environ['AWS_ACCESS_KEY_ID'] = self.aws_access_key_id
-        if self.aws_secret_access_key:
-            os.environ['AWS_SECRET_ACCESS_KEY'] = self.aws_secret_access_key
-        if self.aws_default_region:
-            os.environ['AWS_DEFAULT_REGION'] = self.aws_default_region
     
     class Config:
         env_file = ".env"

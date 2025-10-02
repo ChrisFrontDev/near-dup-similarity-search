@@ -125,10 +125,28 @@ class SimilaritySearchEngine:
                   metadata: Optional[Dict[str, Any]] = None,
                   check_for_duplicates: bool = True,
                   similarity_threshold: float = 0.85) -> Optional[str]:
-        """Add image with optional duplicate detection."""
+        """
+        Add image with optional duplicate detection.
+        
+        Args:
+            image_path: Path to the image file
+            metadata: Optional metadata to store with the image
+            check_for_duplicates: Whether to check for duplicates before adding
+            similarity_threshold: Threshold for duplicate detection
+            
+        Returns:
+            Document ID if image was added, None if duplicate was found
+            
+        Raises:
+            FileNotFoundError: If image file doesn't exist
+            FeatureExtractionError: If feature extraction fails
+            VectorStorageError: If storing to database fails
+        """
+        from .exceptions import FeatureExtractionError, VectorStorageError
         
         image_path = Path(image_path)
         if not image_path.is_file():
+            error_msg = f"Image file not found: {image_path}"
             logger.error(
                 "Image file not found",
                 extra={
@@ -136,7 +154,7 @@ class SimilaritySearchEngine:
                     "operation": "add_image"
                 }
             )
-            return None
+            raise FileNotFoundError(error_msg)
         
         start_time = time.time()
         
@@ -153,7 +171,13 @@ class SimilaritySearchEngine:
             
             # Extract features
             feature_start = time.time()
-            features = self.feature_extractor.extract_features(image_path)
+            try:
+                features = self.feature_extractor.extract_features(image_path)
+            except Exception as e:
+                raise FeatureExtractionError(
+                    f"Failed to extract features from image: {image_path.name}",
+                    details={"image_path": str(image_path), "error": str(e)}
+                )
             feature_time = time.time() - feature_start
             
             # Check for duplicates using direct ES search
@@ -183,12 +207,18 @@ class SimilaritySearchEngine:
             
             # Add to vector store with immediate refresh for availability
             index_start = time.time()
-            image_id = self.vector_store.add_image_features(
-                image_path=str(image_path),
-                features=np.array(features) if not isinstance(features, np.ndarray) else features,
-                metadata=metadata or {},
-                refresh=True  # Refresh immediately for single image uploads
-            )
+            try:
+                image_id = self.vector_store.add_image_features(
+                    image_path=str(image_path),
+                    features=np.array(features) if not isinstance(features, np.ndarray) else features,
+                    metadata=metadata or {},
+                    refresh=True  # Refresh immediately for single image uploads
+                )
+            except Exception as e:
+                raise VectorStorageError(
+                    f"Failed to store image features in database: {image_path.name}",
+                    details={"image_path": str(image_path), "error": str(e)}
+                )
             index_time = time.time() - index_start
             
             processing_time = time.time() - start_time
@@ -207,9 +237,13 @@ class SimilaritySearchEngine:
             
             return image_id
             
+        except (FeatureExtractionError, VectorStorageError):
+            # Re-raise our custom exceptions
+            raise
         except Exception as e:
+            # Wrap unexpected exceptions
             logger.error(
-                "Failed to process image",
+                "Unexpected error processing image",
                 extra={
                     "image_path": str(image_path),
                     "error": str(e),
@@ -217,7 +251,9 @@ class SimilaritySearchEngine:
                     "processing_time_ms": (time.time() - start_time) * 1000
                 }
             )
-            return None
+            raise RuntimeError(
+                f"Unexpected error processing image: {image_path.name}"
+            ) from e
 
     def search_similar(self, 
                       query_image_path: Union[str, Path],
@@ -237,16 +273,23 @@ class SimilaritySearchEngine:
             category_filter: Optional category filter
             
         Returns:
-            List of top K similar images with scores
+            List of top K similar images with scores (can be empty if no matches)
+            
+        Raises:
+            FileNotFoundError: If query image doesn't exist
+            FeatureExtractionError: If feature extraction fails
+            VectorSearchError: If Elasticsearch search fails
             
         Performance:
             - Single ES query
             - ~100-500ms for millions of images
             - O(log N) with HNSW
         """
+        from .exceptions import FeatureExtractionError, VectorSearchError
         
         query_image_path = Path(query_image_path)
         if not query_image_path.is_file():
+            error_msg = f"Query image not found: {query_image_path}"
             logger.error(
                 "Query image not found",
                 extra={
@@ -254,14 +297,20 @@ class SimilaritySearchEngine:
                     "operation": "search_similar"
                 }
             )
-            return []
+            raise FileNotFoundError(error_msg)
         
         start_time = time.time()
         
         try:
             # Extract query features
             feature_start = time.time()
-            query_features = self.feature_extractor.extract_features(query_image_path)
+            try:
+                query_features = self.feature_extractor.extract_features(query_image_path)
+            except Exception as e:
+                raise FeatureExtractionError(
+                    f"Failed to extract features from query image: {query_image_path.name}",
+                    details={"query_image": str(query_image_path), "error": str(e)}
+                )
             extraction_time = time.time() - feature_start
             
             logger.info(
@@ -277,12 +326,18 @@ class SimilaritySearchEngine:
             
             # Direct ES HNSW search
             search_start = time.time()
-            results = self.vector_store.search_similar(
-                query_features=query_features,
-                k=k,
-                min_score=min_score,
-                exclude_path=str(query_image_path)
-            )
+            try:
+                results = self.vector_store.search_similar(
+                    query_features=query_features,
+                    k=k,
+                    min_score=min_score,
+                    exclude_path=str(query_image_path)
+                )
+            except Exception as e:
+                raise VectorSearchError(
+                    f"Elasticsearch search failed for query: {query_image_path.name}",
+                    details={"query_image": str(query_image_path), "k": k, "min_score": min_score, "error": str(e)}
+                )
             vector_search_time = time.time() - search_start
             
             if not results:
@@ -328,9 +383,13 @@ class SimilaritySearchEngine:
             
             return final_results
             
+        except (FeatureExtractionError, VectorSearchError):
+            # Re-raise our custom exceptions
+            raise
         except Exception as e:
+            # Wrap unexpected exceptions
             logger.error(
-                "Similarity search failed",
+                "Unexpected error during similarity search",
                 extra={
                     "query_image": str(query_image_path),
                     "error": str(e),
@@ -339,7 +398,9 @@ class SimilaritySearchEngine:
                     "min_score": min_score
                 }
             )
-            raise RuntimeError(f"ES HNSW search failed: {e}")
+            raise RuntimeError(
+                f"Unexpected error during similarity search: {query_image_path.name}"
+            ) from e
 
     def find_duplicates(self, 
                        threshold: float = 0.95,

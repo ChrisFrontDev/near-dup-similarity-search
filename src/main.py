@@ -32,6 +32,7 @@ from .exceptions import (
     IndexNotFoundError,
     FeatureExtractionError,
     VectorSearchError,
+    VectorStorageError,
     get_http_status_code
 )
 from .health_checks import get_comprehensive_health_check
@@ -43,8 +44,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Configure AWS environment variables from settings
-settings.configure_aws_environment()
+# Log S3 configuration if enabled (credentials are passed directly to boto3, not via environment)
 if settings.s3_enabled:
     logger.info(f"S3 integration enabled with bucket: {settings.s3_bucket_name or 'not specified'}")
     logger.info(f"AWS region: {settings.aws_default_region}")
@@ -492,7 +492,7 @@ async def upload_image(
             **image_metadata
         }
         
-        # Add image to index
+        # Add image to index (may raise FeatureExtractionError or VectorStorageError)
         image_id = search_engine.add_image(
             image_path=final_path,
             metadata=metadata,
@@ -519,13 +519,20 @@ async def upload_image(
                 "duplicate_check": check_for_duplicates,
                 "duplicate_found": True
             }
-            
-    except Exception as e:
-        # Clean up file on error
+    
+    except (FeatureExtractionError, VectorStorageError) as e:
+        # Clean up file on feature extraction or storage errors
         if final_path.exists():
             final_path.unlink()
-        logger.error(f"Error processing uploaded image {file.filename}: {e}")
-        raise HTTPException(status_code=500, detail=f"Error processing image: {e}")
+        # Exception will be handled by global exception handler
+        raise
+    
+    except Exception as e:
+        # Clean up file on unexpected errors
+        if final_path.exists():
+            final_path.unlink()
+        logger.error(f"Unexpected error processing uploaded image {file.filename}: {e}")
+        raise HTTPException(status_code=500, detail=f"Unexpected error processing image: {str(e)}")
 
 
 @app.post("/index-from-s3")
@@ -732,26 +739,13 @@ async def search_similar_images(
             }
         )
         
-        # Search using ES HNSW
-        try:
-            results = search_engine.search_similar(
-                query_image_path=temp_path,
-                k=k,
-                min_score=min_score,
-                category_filter=category_filter
-            )
-        except Exception as search_error:
-            logger.error(
-                "Vector search failed",
-                extra={
-                    "query_filename": file.filename,
-                    "error": str(search_error)
-                }
-            )
-            raise VectorSearchError(
-                "Failed to perform similarity search",
-                details={"query_filename": file.filename}
-            )
+        # Search using ES HNSW (may raise FeatureExtractionError or VectorSearchError)
+        results = search_engine.search_similar(
+            query_image_path=temp_path,
+            k=k,
+            min_score=min_score,
+            category_filter=category_filter
+        )
         
         # Security: Add validated static URLs to results
         for result in results:
@@ -803,17 +797,13 @@ async def search_similar_images(
             "engine_type": "ES_HNSW"
         }
 
-    except FeatureExtractionError as e:
-        logger.error(
-            "Feature extraction failed",
-            extra={"query_filename": file.filename, "error": str(e)}
-        )
-        raise HTTPException(
-            status_code=422,
-            detail="Unable to extract features from image. Please ensure it's a valid image file."
-        )
-    except VectorSearchError:
-        raise  # Already logged
+    except (FeatureExtractionError, VectorSearchError):
+        # Custom exceptions are handled by the global exception handler
+        raise
+    except FileNotFoundError as e:
+        # This shouldn't happen as we create the temp file, but handle it anyway
+        logger.error(f"Query image file not found: {e}")
+        raise HTTPException(status_code=500, detail="Internal error: query image file missing")
     except Exception as e:
         logger.exception(
             "Unexpected error during search",
@@ -821,7 +811,7 @@ async def search_similar_images(
         )
         raise HTTPException(
             status_code=500,
-            detail="An unexpected error occurred during search"
+            detail=f"Unexpected error occurred during search: {str(e)}"
         )
     finally:
         if temp_path.exists():

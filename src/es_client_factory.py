@@ -47,15 +47,15 @@ def create_elasticsearch_client(
     es_max_connections = max_connections or settings.elasticsearch_max_connections
     es_timeout = timeout or settings.elasticsearch_timeout
     
-    # Build connection URL
-    if es_username and es_password:
-        es_url = f"http://{es_username}:{es_password}@{es_host}:{es_port}"
-    else:
-        es_url = f"http://{es_host}:{es_port}"
+    # Build connection URL WITHOUT credentials (pass separately for security)
+    es_url = f"http://{es_host}:{es_port}"
     
     # Create client with optimized settings
+    # SECURITY: Pass credentials via basic_auth parameter instead of URL
+    # This prevents passwords from appearing in logs, stack traces, etc.
     client = Elasticsearch(
         [es_url],
+        basic_auth=(es_username, es_password) if (es_username and es_password) else None,
         verify_certs=False,
         ssl_show_warn=False,
         # Connection pool settings

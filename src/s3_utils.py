@@ -14,15 +14,22 @@ logger = logging.getLogger(__name__)
 # S3 client cache for reuse across requests (supports multiple regions)
 _s3_clients = {}
 
-def get_s3_client(region: Optional[str] = None):
+def get_s3_client(region: Optional[str] = None, access_key: Optional[str] = None, 
+                  secret_key: Optional[str] = None):
     """
     Get or create S3 client with proper configuration.
     
     Args:
         region: AWS region (if None, uses default from settings)
+        access_key: AWS access key ID (if None, uses settings)
+        secret_key: AWS secret access key (if None, uses settings)
         
     Returns:
         Configured boto3 S3 client
+        
+    Note:
+        Credentials are passed directly to boto3, NOT via environment variables.
+        This prevents credential leakage and ensures thread safety.
     """
     try:
         import boto3
@@ -32,15 +39,16 @@ def get_s3_client(region: Optional[str] = None):
             "boto3 is required for S3 support. Install with: pip install boto3"
         )
     
-    # Use settings for default region
-    if region is None:
-        try:
-            from .config import settings
-            region = settings.aws_default_region
-        except:
-            region = 'us-east-1'  # Fallback
+    # Load settings for defaults
+    try:
+        from .config import settings
+        region = region or settings.aws_default_region
+        access_key = access_key or settings.aws_access_key_id
+        secret_key = secret_key or settings.aws_secret_access_key
+    except:
+        region = region or 'us-east-1'  # Fallback
     
-    # Cache clients per region
+    # Create cache key (don't include credentials in key for security)
     cache_key = region or 'default'
     
     if cache_key not in _s3_clients:
@@ -50,8 +58,22 @@ def get_s3_client(region: Optional[str] = None):
             read_timeout=30,
             retries={'max_attempts': 3, 'mode': 'standard'}
         )
-        _s3_clients[cache_key] = boto3.client('s3', config=config, region_name=region)
-        logger.info(f"S3 client initialized for region: {region}")
+        
+        # Create session with explicit credentials (NOT environment variables)
+        session = boto3.Session(
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            region_name=region
+        )
+        
+        _s3_clients[cache_key] = session.client('s3', config=config)
+        logger.info(
+            "S3 client initialized",
+            extra={
+                "region": region,
+                "credentials_provided": bool(access_key and secret_key)
+            }
+        )
     
     return _s3_clients[cache_key]
 
