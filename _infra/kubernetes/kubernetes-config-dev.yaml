@@ -1,0 +1,53 @@
+# Development Environment Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: similarity-search-config
+  namespace: similarity-search
+data:
+  # Elasticsearch configuration
+  ELASTICSEARCH_HOST: "elasticsearch-service.similarity-search.svc.cluster.local"
+  ELASTICSEARCH_PORT: "9200"
+  ELASTICSEARCH_INDEX: "image_embeddings_dev"
+  
+  # Application settings
+  LOG_LEVEL: "DEBUG"
+  LOG_FORMAT: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+  # API configuration
+  API_TITLE: "Near-Duplicate Similarity Search [DEV]"
+  API_VERSION: "1.0.0-dev"
+  
+  # CORS settings (more permissive for dev)
+  CORS_ORIGINS: '["http://localhost:3000", "http://localhost:8080"]'
+  CORS_ALLOW_CREDENTIALS: "true"
+  
+  # Performance settings (lower for dev)
+  MAX_UPLOAD_SIZE_MB: "10"
+  DEFAULT_SEARCH_K: "10"
+  DEFAULT_SIMILARITY_THRESHOLD: "0.7"
+  
+  # Feature flags
+  ENABLE_DEBUG_ENDPOINTS: "true"
+  ENABLE_PROFILING: "true"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: similarity-search-secrets
+  namespace: similarity-search
+type: Opaque
+stringData:
+  # Elasticsearch credentials
+  ELASTICSEARCH_USER: "elastic"
+  ELASTICSEARCH_PASSWORD: "dev-password"
+  
+  # AWS S3 credentials (dev bucket)
+  AWS_ACCESS_KEY_ID: "dev-access-key"
+  AWS_SECRET_ACCESS_KEY: "dev-secret-key"
+  AWS_REGION: "us-east-1"
+  S3_BUCKET_NAME: "similarity-search-dev"
+  
+  # API keys
+  API_KEY: "dev-api-key-change-me"
+

@@ -1,0 +1,65 @@
+# Production Environment Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: similarity-search-config
+  namespace: similarity-search
+data:
+  # Elasticsearch configuration
+  ELASTICSEARCH_HOST: "elasticsearch-service.similarity-search.svc.cluster.local"
+  ELASTICSEARCH_PORT: "9200"
+  ELASTICSEARCH_INDEX: "image_embeddings"
+  
+  # Application settings
+  LOG_LEVEL: "WARNING"
+  LOG_FORMAT: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+  # API configuration
+  API_TITLE: "Near-Duplicate Similarity Search"
+  API_VERSION: "1.0.0"
+  
+  # CORS settings
+  CORS_ORIGINS: '["https://app.example.com", "https://www.example.com"]'
+  CORS_ALLOW_CREDENTIALS: "false"
+  
+  # Performance settings
+  MAX_UPLOAD_SIZE_MB: "10"
+  DEFAULT_SEARCH_K: "10"
+  DEFAULT_SIMILARITY_THRESHOLD: "0.7"
+  
+  # Feature flags
+  ENABLE_DEBUG_ENDPOINTS: "false"
+  ENABLE_PROFILING: "false"
+---
+# NOTE: DO NOT store production secrets in Git!
+# Create this secret manually or use a secret management tool:
+#
+# kubectl create secret generic similarity-search-secrets \
+#   --namespace similarity-search \
+#   --from-literal=ELASTICSEARCH_USER='elastic' \
+#   --from-literal=ELASTICSEARCH_PASSWORD='STRONG_PASSWORD_HERE' \
+#   --from-literal=AWS_ACCESS_KEY_ID='YOUR_ACCESS_KEY' \
+#   --from-literal=AWS_SECRET_ACCESS_KEY='YOUR_SECRET_KEY' \
+#   --from-literal=AWS_REGION='us-east-1' \
+#   --from-literal=S3_BUCKET_NAME='similarity-search-prod' \
+#   --from-literal=API_KEY='YOUR_SECURE_API_KEY'
+#
+# Or use External Secrets Operator, Sealed Secrets, or Vault
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: similarity-search-secrets
+  namespace: similarity-search
+type: Opaque
+stringData:
+  # DO NOT COMMIT PRODUCTION CREDENTIALS
+  # This is a placeholder - manage secrets externally
+  ELASTICSEARCH_USER: "USE_EXTERNAL_SECRET_MANAGER"
+  ELASTICSEARCH_PASSWORD: "USE_EXTERNAL_SECRET_MANAGER"
+  AWS_ACCESS_KEY_ID: "USE_EXTERNAL_SECRET_MANAGER"
+  AWS_SECRET_ACCESS_KEY: "USE_EXTERNAL_SECRET_MANAGER"
+  AWS_REGION: "us-east-1"
+  S3_BUCKET_NAME: "USE_EXTERNAL_SECRET_MANAGER"
+  API_KEY: "USE_EXTERNAL_SECRET_MANAGER"
+

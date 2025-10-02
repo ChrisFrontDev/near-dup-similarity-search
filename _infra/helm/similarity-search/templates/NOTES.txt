@@ -1,0 +1,93 @@
+🎉 Similarity Search has been deployed successfully!
+
+Chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+Release: {{ .Release.Name }}
+Namespace: {{ .Release.Namespace }}
+
+📊 Deployment Details:
+-------------------
+{{- if not .Values.autoscaling.enabled }}
+Replicas: {{ .Values.replicaCount }}
+{{- else }}
+Auto-scaling: {{ .Values.autoscaling.minReplicas }}-{{ .Values.autoscaling.maxReplicas }} replicas
+{{- end }}
+Image: {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+Environment: {{ .Values.config.api.title }}
+
+🔍 Health Checks:
+----------------
+The application provides three health endpoints:
+
+1. Liveness:  /health         (Kubernetes liveness probe)
+2. Readiness: /health/ready    (Kubernetes readiness probe)
+3. Status:    /health/status   (Detailed monitoring)
+
+📡 Access the Application:
+-------------------------
+{{- if .Values.ingress.enabled }}
+{{- range $host := .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}
+{{- end }}
+{{- else if contains "NodePort" .Values.service.type }}
+  export NODE_PORT=$(kubectl get --namespace {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "similarity-search.fullname" . }})
+  export NODE_IP=$(kubectl get nodes --namespace {{ .Release.Namespace }} -o jsonpath="{.items[0].status.addresses[0].address}")
+  echo "http://$NODE_IP:$NODE_PORT"
+{{- else if contains "LoadBalancer" .Values.service.type }}
+  NOTE: It may take a few minutes for the LoadBalancer IP to be available.
+  Watch the status with:
+  kubectl get --namespace {{ .Release.Namespace }} svc -w {{ include "similarity-search.fullname" . }}
+  
+  export SERVICE_IP=$(kubectl get svc --namespace {{ .Release.Namespace }} {{ include "similarity-search.fullname" . }} --template "{{"{{ range (index .status.loadBalancer.ingress 0) }}{{.}}{{ end }}"}}")
+  echo "http://$SERVICE_IP:{{ .Values.service.port }}"
+{{- else if contains "ClusterIP" .Values.service.type }}
+  kubectl port-forward --namespace {{ .Release.Namespace }} svc/{{ include "similarity-search.fullname" . }} 8000:{{ .Values.service.port }}
+  
+  Then access the application at:
+  http://localhost:8000
+{{- end }}
+
+🔐 Test Health Endpoints:
+-------------------------
+# Port forward the service
+kubectl port-forward --namespace {{ .Release.Namespace }} svc/{{ include "similarity-search.fullname" . }} 8000:{{ .Values.service.port }}
+
+# In another terminal
+curl http://localhost:8000/health
+curl http://localhost:8000/health/ready
+curl http://localhost:8000/health/status | jq
+
+📈 Monitor the Deployment:
+-------------------------
+# Get pods
+kubectl get pods --namespace {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "similarity-search.name" . }},app.kubernetes.io/instance={{ .Release.Name }}"
+
+# View logs
+kubectl logs --namespace {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "similarity-search.name" . }}" -f
+
+# Check rollout status
+kubectl rollout status deployment/{{ include "similarity-search.fullname" . }} --namespace {{ .Release.Namespace }}
+
+{{- if .Values.autoscaling.enabled }}
+# Check HPA status
+kubectl get hpa --namespace {{ .Release.Namespace }} {{ include "similarity-search.fullname" . }}
+{{- end }}
+
+🔄 Upgrade the Release:
+-----------------------
+helm upgrade {{ .Release.Name }} similarity-search/similarity-search \
+  --namespace {{ .Release.Namespace }} \
+  --values values-{env}.yaml
+
+🗑️  Uninstall the Release:
+--------------------------
+helm uninstall {{ .Release.Name }} --namespace {{ .Release.Namespace }}
+
+📚 Documentation:
+----------------
+For more information, visit:
+- Health Checks: docs/HEALTH_CHECKS.md
+- Kubernetes Guide: docs/KUBERNETES.md
+- Quick Reference: docs/QUICK_REFERENCE.md
+
+✨ Happy searching!
+

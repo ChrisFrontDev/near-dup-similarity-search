@@ -1,0 +1,53 @@
+# Staging Environment Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: similarity-search-config
+  namespace: similarity-search
+data:
+  # Elasticsearch configuration
+  ELASTICSEARCH_HOST: "elasticsearch-service.similarity-search.svc.cluster.local"
+  ELASTICSEARCH_PORT: "9200"
+  ELASTICSEARCH_INDEX: "image_embeddings_staging"
+  
+  # Application settings
+  LOG_LEVEL: "INFO"
+  LOG_FORMAT: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+  # API configuration
+  API_TITLE: "Near-Duplicate Similarity Search [STAGING]"
+  API_VERSION: "1.0.0-staging"
+  
+  # CORS settings
+  CORS_ORIGINS: '["https://staging.example.com"]'
+  CORS_ALLOW_CREDENTIALS: "false"
+  
+  # Performance settings
+  MAX_UPLOAD_SIZE_MB: "10"
+  DEFAULT_SEARCH_K: "10"
+  DEFAULT_SIMILARITY_THRESHOLD: "0.7"
+  
+  # Feature flags
+  ENABLE_DEBUG_ENDPOINTS: "false"
+  ENABLE_PROFILING: "false"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: similarity-search-secrets
+  namespace: similarity-search
+type: Opaque
+stringData:
+  # Elasticsearch credentials
+  ELASTICSEARCH_USER: "elastic"
+  ELASTICSEARCH_PASSWORD: "CHANGEME_STAGING_PASSWORD"
+  
+  # AWS S3 credentials
+  AWS_ACCESS_KEY_ID: "CHANGEME_STAGING_ACCESS_KEY"
+  AWS_SECRET_ACCESS_KEY: "CHANGEME_STAGING_SECRET_KEY"
+  AWS_REGION: "us-east-1"
+  S3_BUCKET_NAME: "similarity-search-staging"
+  
+  # API keys
+  API_KEY: "CHANGEME_STAGING_API_KEY"
+

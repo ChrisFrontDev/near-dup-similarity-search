@@ -1,0 +1,27 @@
+# Ignore production secrets and sensitive data
+*-prod-secrets*.yaml
+*-production-secrets*.yaml
+*.secret.yaml
+
+# Ignore environment-specific overrides
+*.local.yaml
+*.override.yaml
+
+# Ignore temporary kubectl files
+*.tmp
+*.swp
+*~
+
+# Ignore kubeconfig if accidentally placed here
+kubeconfig
+*.kubeconfig
+
+# Ignore Terraform state (if using Terraform)
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Ignore Helm values overrides (if using Helm)
+values-prod-secrets.yaml
+secrets.yaml
+

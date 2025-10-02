@@ -1,0 +1,35 @@
+apiVersion: v2
+name: similarity-search
+description: A Helm chart for Near-Duplicate Similarity Search application
+type: application
+
+# This is the chart version. This version number should be incremented each time you make changes
+# to the chart and its templates, including the app version.
+version: 1.0.0
+
+# This is the version number of the application being deployed.
+appVersion: "1.0.0"
+
+keywords:
+  - similarity-search
+  - image-search
+  - elasticsearch
+  - ai
+  - machine-learning
+
+maintainers:
+  - name: Christian
+    email: your-email@example.com
+
+home: https://github.com/yourusername/near-dup-similarity-search
+sources:
+  - https://github.com/yourusername/near-dup-similarity-search
+
+icon: https://raw.githubusercontent.com/yourusername/near-dup-similarity-search/main/docs/icon.png
+
+# dependencies:
+#   - name: elasticsearch
+#     version: "8.x.x"
+#     repository: "https://helm.elastic.co"
+#     condition: elasticsearch.enabled
+

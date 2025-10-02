@@ -1,0 +1,69 @@
+# Staging environment values
+replicaCount: 2
+
+image:
+  tag: "staging"
+  pullPolicy: Always
+
+config:
+  elasticsearch:
+    host: "elasticsearch-service.similarity-search.svc.cluster.local"
+    index: "image_embeddings_staging"
+  
+  log:
+    level: "INFO"
+  
+  api:
+    title: "Near-Duplicate Similarity Search [STAGING]"
+    version: "1.0.0-staging"
+  
+  cors:
+    origins: '["https://staging.example.com"]'
+    allowCredentials: false
+  
+  features:
+    enableDebugEndpoints: false
+    enableProfiling: false
+
+# Secrets should be managed externally in staging
+secrets:
+  elasticsearch:
+    password: "CHANGEME_STAGING"
+  aws:
+    accessKeyId: "CHANGEME_STAGING"
+    secretAccessKey: "CHANGEME_STAGING"
+  api:
+    key: "CHANGEME_STAGING"
+
+resources:
+  limits:
+    cpu: 2000m
+    memory: 4Gi
+  requests:
+    cpu: 1000m
+    memory: 2Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-staging"
+  hosts:
+    - host: staging.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: similarity-search-staging-tls
+      hosts:
+        - staging.example.com
+

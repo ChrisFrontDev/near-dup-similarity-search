@@ -1,0 +1,58 @@
+# Development environment values
+replicaCount: 1
+
+image:
+  tag: "latest"
+  pullPolicy: Always
+
+config:
+  elasticsearch:
+    host: "elasticsearch-service.similarity-search.svc.cluster.local"
+    index: "image_embeddings_dev"
+  
+  log:
+    level: "DEBUG"
+  
+  api:
+    title: "Near-Duplicate Similarity Search [DEV]"
+    version: "1.0.0-dev"
+  
+  cors:
+    origins: '["http://localhost:3000", "http://localhost:8080"]'
+    allowCredentials: true
+  
+  features:
+    enableDebugEndpoints: true
+    enableProfiling: true
+
+secrets:
+  elasticsearch:
+    password: "dev-password"
+  aws:
+    accessKeyId: "dev-access-key"
+    secretAccessKey: "dev-secret-key"
+  api:
+    key: "dev-api-key"
+
+resources:
+  limits:
+    cpu: 1000m
+    memory: 2Gi
+  requests:
+    cpu: 500m
+    memory: 1Gi
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+ingress:
+  enabled: true
+  hosts:
+    - host: similarity-search-dev.local
+      paths:
+        - path: /
+          pathType: Prefix
+

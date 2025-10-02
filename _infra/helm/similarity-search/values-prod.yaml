@@ -1,0 +1,110 @@
+# Production environment values
+# WARNING: Never commit production secrets to git!
+# Use --set flags, external secrets, or sealed secrets
+
+replicaCount: 3
+
+image:
+  tag: "1.0.0"  # Use specific version tags in production
+  pullPolicy: IfNotPresent
+
+config:
+  elasticsearch:
+    host: "elasticsearch-service.similarity-search.svc.cluster.local"
+    index: "image_embeddings"
+  
+  log:
+    level: "WARNING"
+  
+  api:
+    title: "Near-Duplicate Similarity Search"
+    version: "1.0.0"
+  
+  cors:
+    origins: '["https://app.example.com", "https://www.example.com"]'
+    allowCredentials: false
+  
+  features:
+    enableDebugEndpoints: false
+    enableProfiling: false
+  
+  s3:
+    enabled: true
+    region: "us-east-1"
+    bucketName: "similarity-search-prod"
+
+# IMPORTANT: Set secrets via command line or external secret manager
+# DO NOT commit production credentials
+secrets:
+  elasticsearch:
+    password: "USE_EXTERNAL_SECRET_MANAGER"
+  aws:
+    accessKeyId: "USE_EXTERNAL_SECRET_MANAGER"
+    secretAccessKey: "USE_EXTERNAL_SECRET_MANAGER"
+  api:
+    key: "USE_EXTERNAL_SECRET_MANAGER"
+
+resources:
+  limits:
+    cpu: 2000m
+    memory: 4Gi
+  requests:
+    cpu: 1000m
+    memory: 2Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+# Production-grade pod anti-affinity
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+    - labelSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - similarity-search
+      topologyKey: kubernetes.io/hostname
+    preferredDuringSchedulingIgnoredDuringExecution:
+    - weight: 100
+      podAffinityTerm:
+        labelSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: In
+            values:
+            - similarity-search
+        topologyKey: topology.kubernetes.io/zone
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: api.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: similarity-search-prod-tls
+      hosts:
+        - api.example.com
+
+monitoring:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+
