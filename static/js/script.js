@@ -64,32 +64,88 @@ function initializeUpload() {
     if (uploadForm) {
         uploadForm.addEventListener('submit', handleFileUpload);
     }
+    
+    // Initialize upload mode toggle (File Upload vs S3 URL)
+    initializeUploadModeToggle();
+}
+
+function initializeUploadModeToggle() {
+    const fileUploadBtn = document.getElementById('fileUploadBtn');
+    const s3UploadBtn = document.getElementById('s3UploadBtn');
+    const uploadFile = document.getElementById('uploadFile');
+    const uploadS3Url = document.getElementById('uploadS3Url');
+    
+    if (fileUploadBtn && s3UploadBtn) {
+        fileUploadBtn.addEventListener('click', function() {
+            // Switch to file upload mode
+            fileUploadBtn.classList.add('active');
+            s3UploadBtn.classList.remove('active');
+            uploadFile.classList.remove('hidden');
+            uploadS3Url.classList.add('hidden');
+            uploadS3Url.value = ''; // Clear S3 URL
+        });
+        
+        s3UploadBtn.addEventListener('click', function() {
+            // Switch to S3 URL mode
+            s3UploadBtn.classList.add('active');
+            fileUploadBtn.classList.remove('active');
+            uploadS3Url.classList.remove('hidden');
+            uploadFile.classList.add('hidden');
+            uploadFile.value = ''; // Clear file input
+        });
+    }
 }
 
 async function handleFileUpload(e) {
     e.preventDefault();
     
     const fileInput = document.getElementById('uploadFile');
+    const s3UrlInput = document.getElementById('uploadS3Url');
     const categoryInput = document.getElementById('uploadCategory');
     const checkDupsCheckbox = document.getElementById('checkDuplicates');
     const thresholdInput = document.getElementById('uploadThreshold');
     const statusDiv = document.getElementById('uploadStatus');
     
-    if (!fileInput.files.length) {
-        statusDiv.innerHTML = '<div class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700"><i class="fas fa-exclamation-circle mr-2"></i>Please select an image file</div>';
+    // Determine which mode is active
+    const s3Url = s3UrlInput.value.trim();
+    const hasFile = fileInput.files.length > 0;
+    const isS3Mode = s3Url && !hasFile;
+    const isFileMode = hasFile && !s3Url;
+    
+    if (!isS3Mode && !isFileMode) {
+        statusDiv.innerHTML = '<div class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700"><i class="fas fa-exclamation-circle mr-2"></i>Please select an image file or provide an S3 URL</div>';
+        return;
+    }
+    
+    // Validate S3 URL if in S3 mode
+    if (isS3Mode && !s3Url.startsWith('s3://')) {
+        statusDiv.innerHTML = '<div class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700"><i class="fas fa-exclamation-circle mr-2"></i>Invalid S3 URL. Must start with s3://</div>';
         return;
     }
     
     const formData = new FormData();
-    formData.append('file', fileInput.files[0]);
+    let endpoint = '/upload';
+    let loadingMessage = 'Uploading and processing image...';
+    
+    if (isS3Mode) {
+        // S3 Mode
+        endpoint = '/index-from-s3';
+        loadingMessage = 'Downloading and indexing from S3...';
+        formData.append('s3_url', s3Url);
+    } else {
+        // File Upload Mode
+        formData.append('file', fileInput.files[0]);
+    }
+    
+    // Add common parameters
     formData.append('category', categoryInput.value || 'uploaded');
     formData.append('check_for_duplicates', checkDupsCheckbox.checked);
     formData.append('similarity_threshold', thresholdInput.value);
     
-    statusDiv.innerHTML = '<div class="p-4 bg-blue-50 border border-blue-200 rounded-lg text-blue-700"><i class="fas fa-spinner fa-spin mr-2"></i>Uploading and processing image...</div>';
+    statusDiv.innerHTML = `<div class="p-4 bg-blue-50 border border-blue-200 rounded-lg text-blue-700"><i class="fas fa-spinner fa-spin mr-2"></i>${loadingMessage}</div>`;
     
     try {
-        const response = await fetch('/upload', {
+        const response = await fetch(endpoint, {
             method: 'POST',
             body: formData
         });
@@ -100,13 +156,18 @@ async function handleFileUpload(e) {
             if (result.duplicate_found) {
                 statusDiv.innerHTML = `<div class="p-4 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800"><i class="fas fa-exclamation-triangle mr-2"></i>${result.message}</div>`;
             } else {
+                // Build success message with appropriate details
+                const pathLabel = isS3Mode ? 'S3 URL' : 'Path';
+                const pathValue = result.s3_url || result.path;
+                const sourceIcon = isS3Mode ? '<i class="fab fa-aws mr-1"></i>' : '<i class="fas fa-file mr-1"></i>';
+                
                 statusDiv.innerHTML = `
                     <div class="p-4 bg-green-50 border border-green-200 rounded-lg text-green-800">
                         <div class="font-bold mb-2"><i class="fas fa-check-circle mr-2"></i>${result.message}</div>
                         <div class="text-sm space-y-1">
                             <div><strong>Image ID:</strong> ${result.image_id}</div>
                             <div><strong>Category:</strong> ${result.category}</div>
-                            <div><strong>Path:</strong> <code class="bg-green-100 px-2 py-1 rounded">${result.path}</code></div>
+                            <div>${sourceIcon}<strong>${pathLabel}:</strong> <code class="bg-green-100 px-2 py-1 rounded text-xs">${pathValue}</code></div>
                         </div>
                     </div>
                 `;
@@ -114,6 +175,11 @@ async function handleFileUpload(e) {
             
             // Reset form
             uploadForm.reset();
+            
+            // Reset to file upload mode
+            if (isS3Mode) {
+                document.getElementById('fileUploadBtn').click();
+            }
             
             // Refresh stats
             await loadSystemStats();
