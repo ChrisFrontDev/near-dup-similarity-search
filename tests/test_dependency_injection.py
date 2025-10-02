@@ -47,14 +47,19 @@ class TestDependencyInjection:
                 "id": "test123",
                 "image_path": "/test/image.jpg",
                 "score": 0.95,
-                "metadata": {}
+                "metadata": {},
+                "image_name": "test.jpg",
+                "timestamp": "2024-01-01T00:00:00"
             }
         ]
-        mock_engine.vector_store.index_name = "test_index"
-        mock_engine.get_stats.return_value = {"dataset_size": 100}
         
-        # Also mock vector store ping for health check
-        mock_engine.vector_store.es.ping.return_value = True
+        # Mock vector_store properly
+        mock_vector_store = Mock()
+        mock_vector_store.index_name = "test_index"
+        mock_vector_store.es.ping.return_value = True
+        mock_engine.vector_store = mock_vector_store
+        
+        mock_engine.get_stats.return_value = {"dataset_size": 100}
         
         # Inject mock engine via DI
         app.dependency_overrides[get_search_engine] = lambda: mock_engine
@@ -237,9 +242,14 @@ def test_dependency_composition():
     Shows how get_healthy_search_engine depends on get_search_engine.
     """
     mock_engine = Mock(spec=SimilaritySearchEngine)
-    mock_engine.vector_store.es.ping.return_value = True
+    
+    # Mock vector_store properly
+    mock_vector_store = Mock()
+    mock_vector_store.es.ping.return_value = True
+    mock_vector_store.index_name = "test"
+    mock_engine.vector_store = mock_vector_store
+    
     mock_engine.search_similar.return_value = []
-    mock_engine.vector_store.index_name = "test"
     mock_engine.get_stats.return_value = {"dataset_size": 0}
     
     # Override base dependency
