@@ -351,6 +351,9 @@ class ElasticsearchVectorStore:
         else:
             num_candidates = min(k * 100, 10000)
         
+        # Ensure num_candidates is at least k
+        num_candidates = max(num_candidates, k)
+        
         search_body = {
             "knn": {
                 "field": "features",
@@ -375,10 +378,25 @@ class ElasticsearchVectorStore:
             }
         
         # Execute search
-        response = self.es.search(
-            index=self.index_name,
-            body=search_body
-        )
+        try:
+            response = self.es.search(
+                index=self.index_name,
+                body=search_body
+            )
+        except Exception as e:
+            logger.error(
+                f"Elasticsearch search failed: {e}",
+                extra={
+                    "index": self.index_name,
+                    "k": k,
+                    "num_candidates": num_candidates,
+                    "doc_count": doc_count,
+                    "query_vector_dims": len(query_features),
+                    "error_type": type(e).__name__,
+                    "error": str(e)
+                }
+            )
+            raise
         
         # Process results
         results = []
