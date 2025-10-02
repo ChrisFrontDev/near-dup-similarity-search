@@ -9,9 +9,13 @@ A **high-performance** image similarity search system using advanced AI models (
 - 🔍 **Duplicate Detection**: Advanced near-duplicate detection at scale
 - 🌐 **Web Interface**: Beautiful, modern web UI with real-time results
 - 📊 **REST API**: Complete FastAPI-based API with comprehensive endpoints
-- 🐳 **Docker Ready**: Easy deployment with Docker Compose
+- ☁️ **S3 Integration**: Production-ready S3 image indexing
+- 🐳 **Docker & Kubernetes**: Easy deployment with Helm charts
 - ⚡ **GPU Accelerated**: Automatic CUDA support for faster processing
 - 📈 **Scalable**: Handles 30M+ images efficiently
+- 📖 **Fully Documented**: Complete API guide with architecture diagrams
+
+> 💡 **New to the project?** Check out the **[Architecture Overview](docs/ARCHITECTURE.md)** for visual flow diagrams, or the **[API Guide](docs/API_GUIDE.md)** for complete endpoint documentation!
 
 ## 🚀 Quick Start
 
@@ -262,48 +266,150 @@ curl http://localhost:8001/stats
 curl "http://localhost:8001/duplicates?threshold=0.95"
 ```
 
-## 📍 API Endpoints Reference
+## ☁️ S3 Integration
 
-### 🏠 Interface & Health
-- **`GET /`** - Main web interface (HTML)
-- **`GET /health`** - Comprehensive health check with performance metrics
-  - Returns: status, models loaded, Elasticsearch health, **memory usage**, disk usage, performance recommendations
+For **production deployments**, the system supports indexing images directly from AWS S3 without local storage. Images are temporarily downloaded for feature extraction, then deleted—only the feature vectors and S3 URLs are stored in Elasticsearch.
 
-### 🔍 Search & Upload
-- **`POST /upload`** - Upload image and add to index
-  - Parameters: `file`, `category`, `check_for_duplicates`, `similarity_threshold`
-  - Saves to: `dataset/{category}/` (organized by category)
-- **`POST /search`** - Similarity search using ES HNSW
-  - Parameters: `file`, `k`, `min_score`, `category_filter`
-- **`GET /duplicates`** - Find all duplicate images in dataset
-  - Parameters: `threshold`, `batch_size`, `max_results`
+**Key Benefits:**
+- ✅ Scalable to millions of images
+- ✅ No local disk requirements  
+- ✅ Stateless application servers
+- ✅ Production-ready architecture
 
-### 📊 Statistics & Monitoring
-- **`GET /stats`** - Search engine statistics
-  - Returns: dataset size, engine type, performance level, HNSW stats
+> 📖 **For complete workflow, architecture diagrams, and advanced features**, see the **[S3 Indexing Guide](docs/S3_INDEXING_GUIDE.md)**
 
-### 🤖 Models
-- **`GET /models`** - List all available AI models
-  - Returns: DINOv2, CLIP, SigLIP, EVA-02 models with dimensions
+### Quick Setup
 
-### 🗂️ Index Management
-- **`GET /indexes`** - List all available indexes
-  - Returns: indexes with model configurations, document counts, sizes
-- **`GET /indexes/info`** - Get current index information
-  - Returns: detailed stats about the active index
-- **`POST /indexes/create`** - Create new index with model configuration
-  - Parameters: `index_name`, `model_configs` (JSON), `description`
-- **`POST /indexes/switch`** - Switch to another index
-  - Parameters: `index_name`
-- **`DELETE /indexes/{index_name}?confirm=true`** - Delete an index
-  - Parameters: `index_name` (path), `confirm=true` (query)
+**1. Configure AWS Credentials**
 
-### ⚙️ Maintenance
-- **`POST /clear-cache`** - Clear search results cache
-  - Returns: success confirmation
+```bash
+# Option 1: .env file (RECOMMENDED - automatic!)
+# Copy the example file and edit with your credentials:
+cp env.example .env
+# Edit .env file:
+# AWS_ACCESS_KEY_ID=your-access-key
+# AWS_SECRET_ACCESS_KEY=your-secret-key  
+# AWS_DEFAULT_REGION=us-east-1
+# S3_ENABLED=true
+# S3_BUCKET_NAME=your-bucket-name
+#
+# The application automatically loads .env on startup! ✅
 
-### 📖 Interactive API Documentation
-Visit **http://localhost:8001/docs** for interactive Swagger UI documentation with request/response examples.
+# Option 2: Environment variables (Terminal)
+export AWS_ACCESS_KEY_ID="your-access-key"
+export AWS_SECRET_ACCESS_KEY="your-secret-key"
+export AWS_DEFAULT_REGION="us-east-1"
+
+# Option 3: Python client with dotenv
+# Create .env file (as above), then in your Python script:
+from dotenv import load_dotenv
+load_dotenv()
+# Credentials are now available for API calls
+
+# Option 4: Kubernetes Secrets (recommended for production)
+# See: _infra/SECRETS_MANAGEMENT.md
+```
+
+**2. Index Images from S3**
+
+```bash
+# Single image
+curl -X POST "http://localhost:8001/index-from-s3" \
+     -H "Content-Type: application/json" \
+     -d '{
+       "s3_url": "s3://my-bucket/images/product1.jpg",
+       "category": "products"
+     }'
+
+# Batch indexing (Python script provided)
+python scripts/index_from_s3.py \
+  --bucket my-bucket \
+  --prefix images/ \
+  --category products \
+  --batch-size 10
+```
+
+**3. Search Results Include S3 URLs**
+
+```json
+{
+  "results": [
+    {
+      "image_id": "abc123",
+      "image_path": "s3://my-bucket/images/product1.jpg",
+      "s3_url": "s3://my-bucket/images/product1.jpg",
+      "score": 0.95,
+      "metadata": {
+        "bucket": "my-bucket",
+        "s3_key": "images/product1.jpg"
+      }
+    }
+  ]
+}
+```
+
+### S3 Indexing Features
+
+| Feature | Description |
+|---------|-------------|
+| **Temporary Downloads** | Images downloaded only during indexing, then deleted |
+| **Metadata Preservation** | S3 bucket, key, and region stored with each image |
+| **Duplicate Detection** | Works seamlessly with S3 URLs |
+| **Batch Processing** | Index thousands of images efficiently |
+| **No Local Storage** | Stateless application servers |
+| **Production Ready** | Used in production with millions of images |
+
+
+
+### Production Deployment
+
+For production Kubernetes/Helm deployment:
+
+```bash
+# See: _infra/helm/README.md or docs/KUBERNETES.md
+helm install similarity-search _infra/helm/similarity-search \
+  -f values-prod.yaml \
+  --set config.s3.enabled=true
+```
+
+**📚 Complete Documentation:**
+- **[S3 Indexing Guide](docs/S3_INDEXING_GUIDE.md)** - Workflow, architecture, batch indexing
+- **[Kubernetes Guide](docs/KUBERNETES.md)** - Production deployment
+- **[Secrets Management](_infra/SECRETS_MANAGEMENT.md)** - Secure credential handling
+
+---
+
+## 📍 API Endpoints
+
+The system provides a comprehensive REST API with 15+ endpoints for image indexing, searching, and management.
+
+### Quick Reference
+
+| Category | Endpoints | Description |
+|----------|-----------|-------------|
+| **Health & Status** | `/health`, `/health/ready`, `/health/status` | Kubernetes-ready health checks |
+| **Image Operations** | `/upload`, `/index-from-s3`, `/search` | Upload, index, and search images |
+| **Analysis** | `/duplicates`, `/stats` | Find duplicates, get statistics |
+| **Management** | `/indexes/*`, `/models` | Index and model management |
+
+### Key Endpoints
+
+- **`POST /upload`** - Upload and index images (local development)
+- **`POST /index-from-s3`** - Index images directly from S3 (production) ⭐
+- **`POST /search`** - Find similar images using AI
+- **`GET /duplicates`** - Detect near-duplicate images
+- **`GET /health/status`** - Comprehensive system health check
+
+### 📚 Complete API Documentation
+
+> **Want detailed examples?** Check out the complete guides:
+> - 📖 **[API Guide](docs/API_GUIDE.md)** - Full documentation with examples for every endpoint
+> - 📋 **[API Endpoints Reference](docs/API_ENDPOINTS.md)** - Quick reference table with curl examples
+> - 🏗️ **[Architecture Overview](docs/ARCHITECTURE.md)** - Visual flow diagrams showing how each endpoint works
+> - ☁️ **[S3 Indexing Guide](docs/S3_INDEXING_GUIDE.md)** - Production-ready S3 integration
+
+### 🎯 Interactive API Documentation
+Visit **http://localhost:8001/docs** for interactive Swagger UI with live testing!
 
 ## 🤖 Supported AI Models
 
@@ -335,22 +441,66 @@ python run.py
 
 ## 🛠️ Configuration
 
-### Environment Variables
+### Environment Variables (.env file)
 
-Create a `.env` file for custom settings:
+The application uses **Pydantic Settings** with automatic `.env` file loading. Simply copy the example and customize:
 
 ```bash
+# 1. Copy the example configuration
+cp env.example .env
+
+# 2. Edit .env with your settings
+nano .env  # or your preferred editor
+```
+
+**Key Configuration Options:**
+
+```bash
+# AWS / S3 Configuration
+AWS_ACCESS_KEY_ID=your-access-key
+AWS_SECRET_ACCESS_KEY=your-secret-key
+AWS_DEFAULT_REGION=us-east-1
+S3_BUCKET_NAME=your-bucket-name
+S3_ENABLED=true  # Enable S3 integration
+
 # Elasticsearch
 ELASTICSEARCH_HOST=localhost
 ELASTICSEARCH_PORT=9200
 
 # Processing
-DEVICE=auto  # auto, cpu, cuda
-MAX_IMAGE_SIZE=1024
+DEVICE=auto  # Options: auto, cpu, cuda (auto-detects GPU)
 
 # API
 API_HOST=0.0.0.0
 API_PORT=8001
+LOG_LEVEL=INFO  # Options: DEBUG, INFO, WARNING, ERROR
+
+# Security
+MAX_UPLOAD_SIZE_MB=10
+CORS_ORIGINS=http://localhost:3000,http://localhost:8000,http://localhost:8001
+
+# Performance
+BATCH_SIZE=100
+CACHE_ENABLED=true
+```
+
+> 💡 **All settings are automatically loaded from `.env` file on application startup!**
+> See `env.example` for complete list of options.
+
+### Configuration in Code
+
+The application uses a centralized `src/config.py` with Pydantic Settings:
+
+```python
+from src.config import settings
+
+# Access any setting
+print(f"API Port: {settings.api_port}")
+print(f"S3 Enabled: {settings.s3_enabled}")
+print(f"Device: {settings.device}")
+
+# AWS credentials are automatically loaded
+settings.configure_aws_environment()
 ```
 
 ### Advanced Configuration
@@ -358,6 +508,7 @@ API_PORT=8001
 - **Config files**: Located in `config/` directory
 - **Index settings**: `config/index_config.json`
 - **Model mappings**: `config/index_model_mappings.json`
+- **Environment template**: `env.example` - Complete configuration example
 
 ## 📊 Performance
 
@@ -411,17 +562,46 @@ python tests/test_security_fixes.py
 
 ### Getting Help
 
-- **Logs**: Check server output for detailed error messages
-- **Health Check**: Visit http://localhost:8001/health
-- **API Docs**: Visit http://localhost:8001/docs
-- **Additional Docs**: Check the `docs/` directory
+- 🏗️ **Architecture Questions**: See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for visual flow diagrams
+- 📖 **API Help**: Check [API_GUIDE.md](docs/API_GUIDE.md) for complete endpoint documentation
+- 🔍 **Interactive API**: Visit http://localhost:8001/docs for Swagger UI
+- 💚 **Health Check**: Visit http://localhost:8001/health/status
+- 📋 **All Docs**: Browse the [docs/](docs/) directory
+- 📝 **Logs**: Check server output for detailed error messages
 
 ## 📖 Documentation
 
-- **Main README**: This file (getting started)
-- **Technical Details**: `docs/` directory
-- **API Reference**: Available at `/docs` endpoint when server is running
-- **Testing Guide**: `tests/TESTING_GUIDE.md`
+### 🚀 Getting Started
+- **[Main README](README.md)** - Quick start and overview (this file)
+- **[Installation Guide](#2-installation)** - Setup instructions
+- **[Usage Examples](#-usage-examples)** - Command line, Python API, REST API examples
+
+### 📚 API Documentation
+- **[Complete API Guide](docs/API_GUIDE.md)** - Detailed guide for every endpoint with examples
+- **[API Endpoints Reference](docs/API_ENDPOINTS.md)** - Quick reference table
+- **[Architecture Overview](docs/ARCHITECTURE.md)** - Visual flow diagrams & system architecture
+- **[Interactive Docs](http://localhost:8001/docs)** - Swagger UI (when server is running)
+
+### 🏗️ Infrastructure & Deployment
+- **[Kubernetes Deployment](docs/KUBERNETES.md)** - Complete Kubernetes setup
+- **[Helm Chart](_infra/helm/README.md)** - Deploy with Helm (recommended)
+- **[Infrastructure Guide](_infra/README.md)** - Docker, Kubernetes, Helm options
+- **[Secrets Management](_infra/SECRETS_MANAGEMENT.md)** - Secure credential handling
+- **[Quick Reference](docs/QUICK_REFERENCE.md)** - Common commands
+
+### ☁️ Production Features
+- **[S3 Indexing Guide](docs/S3_INDEXING_GUIDE.md)** - Index images from S3
+- **[Production Checklist](docs/PRODUCTION_CHECKLIST.md)** - Pre-deployment checklist
+- **[Production Summary](docs/PRODUCTION_READY_SUMMARY.md)** - Production features overview
+
+### 🧪 Testing & Quality
+- **[Testing Guide](tests/TESTING_GUIDE.md)** - How to run tests
+- **[Test Suite](tests/)** - All test files
+- **[Code Review](docs/CODE_REVIEW_S3.md)** - S3 integration review
+
+### 📋 Additional Documentation
+- **[Technical Docs Index](docs/README.md)** - Complete documentation index
+- **[System Audits](docs/)** - Comprehensive system analysis documents
 
 ## 🤝 Contributing
 
@@ -436,4 +616,18 @@ This project is licensed under the MIT License.
 
 ---
 
-**Need help?** Check the `docs/` directory for detailed technical documentation, or visit the API docs at http://localhost:8001/docs when the server is running.
+## 🎓 Learning Resources
+
+**New to the system?**
+1. Start with this [README](#-quick-start) for setup
+2. Read the [Architecture Overview](docs/ARCHITECTURE.md) for visual understanding
+3. Try the [API Guide](docs/API_GUIDE.md) for hands-on examples
+4. Use the [Interactive Docs](http://localhost:8001/docs) for live testing
+
+**Ready for production?**
+1. Follow the [Kubernetes Deployment](docs/KUBERNETES.md) guide
+2. Check the [Production Checklist](docs/PRODUCTION_CHECKLIST.md)
+3. Set up [S3 Integration](docs/S3_INDEXING_GUIDE.md)
+4. Use the [Helm Chart](_infra/helm/README.md) for deployment
+
+**Need help?** Check the comprehensive [documentation index](docs/README.md) or visit http://localhost:8001/docs when the server is running. 🚀

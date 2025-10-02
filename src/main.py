@@ -43,6 +43,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Configure AWS environment variables from settings
+settings.configure_aws_environment()
+if settings.s3_enabled:
+    logger.info(f"S3 integration enabled with bucket: {settings.s3_bucket_name or 'not specified'}")
+    logger.info(f"AWS region: {settings.aws_default_region}")
+
 # Initialize FastAPI with configuration
 app = FastAPI(
     title=settings.api_title,

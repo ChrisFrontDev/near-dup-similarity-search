@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     batch_size: int = Field(default=100, ge=1, le=1000, description="Default batch processing size")
     cache_enabled: bool = Field(default=True, description="Enable result caching")
     
+    # AWS/S3 settings
+    aws_access_key_id: Optional[str] = Field(default=None, description="AWS access key ID")
+    aws_secret_access_key: Optional[str] = Field(default=None, description="AWS secret access key")
+    aws_default_region: str = Field(default="us-east-1", description="AWS default region")
+    s3_bucket_name: Optional[str] = Field(default=None, description="S3 bucket name for image storage")
+    s3_enabled: bool = Field(default=False, description="Enable S3 integration")
+    
     @validator('cors_origins', pre=True)
     def parse_cors_origins(cls, v):
         """Parse CORS origins from comma-separated string or list."""
@@ -82,6 +89,15 @@ class Settings(BaseSettings):
     def max_upload_size_bytes(self) -> int:
         """Get max upload size in bytes."""
         return self.max_upload_size_mb * 1024 * 1024
+    
+    def configure_aws_environment(self) -> None:
+        """Configure AWS environment variables from settings."""
+        if self.aws_access_key_id:
+            os.environ['AWS_ACCESS_KEY_ID'] = self.aws_access_key_id
+        if self.aws_secret_access_key:
+            os.environ['AWS_SECRET_ACCESS_KEY'] = self.aws_secret_access_key
+        if self.aws_default_region:
+            os.environ['AWS_DEFAULT_REGION'] = self.aws_default_region
     
     class Config:
         env_file = ".env"
