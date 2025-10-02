@@ -354,3 +354,73 @@ def extract_s3_metadata(s3_url: str) -> dict:
         "s3_url": s3_url
     }
 
+
+def generate_presigned_url(
+    s3_url: str,
+    expiration: int = 3600,
+    region: Optional[str] = None
+) -> str:
+    """
+    Generate a pre-signed URL for an S3 object.
+    
+    Pre-signed URLs grant temporary access to private S3 objects without requiring
+    AWS credentials. Perfect for serving images to web frontends.
+    
+    Args:
+        s3_url: S3 URL (e.g., s3://bucket/path/image.jpg)
+        expiration: URL expiration time in seconds (default: 3600 = 1 hour)
+        region: AWS region (if None, uses default from settings)
+        
+    Returns:
+        Pre-signed HTTP(S) URL that can be used to access the object
+        
+    Raises:
+        ValueError: If S3 URL format is invalid
+        Exception: If boto3 is not installed or S3 access fails
+        
+    Example:
+        >>> url = generate_presigned_url('s3://my-bucket/images/photo.jpg', expiration=7200)
+        >>> # Returns: https://my-bucket.s3.amazonaws.com/images/photo.jpg?X-Amz-Signature=...
+    """
+    try:
+        import boto3
+    except ImportError:
+        raise ImportError(
+            "boto3 is required for S3 support. Install with: pip install boto3"
+        )
+    
+    from .config import settings
+    
+    # Parse S3 URL
+    bucket, key = _parse_s3_url(s3_url)
+    
+    # Use provided region or default from settings
+    region = region or settings.aws_default_region
+    
+    # Get S3 client
+    s3_client = get_s3_client(region=region)
+    
+    try:
+        # Generate pre-signed URL
+        presigned_url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={
+                'Bucket': bucket,
+                'Key': key
+            },
+            ExpiresIn=expiration
+        )
+        
+        logger.debug(
+            f"Generated pre-signed URL for {s3_url} (expires in {expiration}s)"
+        )
+        
+        return presigned_url
+        
+    except Exception as e:
+        logger.error(
+            f"Failed to generate pre-signed URL for {s3_url}: {e}",
+            exc_info=True
+        )
+        raise Exception(f"Failed to generate pre-signed URL: {str(e)}")
+

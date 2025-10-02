@@ -117,23 +117,36 @@ def sanitize_filename(filename: str) -> str:
     return filename
 
 
-def safe_static_url(image_path: Path) -> str:
+def safe_static_url(image_path) -> str:
     """
     Generate safe static URL with path validation.
     Ensures paths are within allowed directories before exposing.
     
+    For S3 URLs, generates pre-signed URLs that grant temporary access.
+    
     Args:
-        image_path: Path to the image file
+        image_path: Path to the image file or S3 URL (can be str or Path)
         
     Returns:
-        Safe static URL, S3 marker, or error path
+        Safe static URL, pre-signed S3 URL, or error path
     """
     try:
-        # Check if it's an S3 URL
+        # Convert to string for checking (handles both str and Path inputs)
         image_path_str = str(image_path)
         if image_path_str.startswith('s3://'):
-            # Return special marker for S3 URLs (not directly accessible via HTTP)
-            return f"/s3-image/{image_path_str}"
+            # Generate pre-signed URL for S3 objects (1 hour expiration)
+            try:
+                from .s3_utils import generate_presigned_url
+                presigned_url = generate_presigned_url(
+                    s3_url=image_path_str,
+                    expiration=3600  # 1 hour
+                )
+                logger.debug(f"Generated pre-signed URL for {image_path_str}")
+                return presigned_url
+            except Exception as e:
+                logger.error(f"Failed to generate pre-signed URL for {image_path_str}: {e}")
+                # Fallback to error marker if pre-signed URL generation fails
+                return f"/error/s3_access_failed"
         
         # Define allowed directories (resolved to absolute paths)
         allowed_dirs = {

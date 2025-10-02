@@ -557,11 +557,6 @@ function createResultItem(result) {
     const score = ((result.final_score || result.score) * 100).toFixed(1);
     const category = result.metadata?.category || 'unknown';
     
-    // Check if this is an S3 image
-    const isS3Image = imageUrl.startsWith('/s3-image/');
-    const s3Path = isS3Image ? imageUrl.replace('/s3-image/', '') : '';
-    const s3Filename = isS3Image ? s3Path.split('/').pop() : '';
-    
     // Enhanced score indicator
     let scoreClass = 'from-primary to-secondary';
     const scoreValue = parseFloat(score);
@@ -575,19 +570,9 @@ function createResultItem(result) {
         scoreClass = 'from-gray-500 to-gray-600';
     }
     
-    // Build image display HTML
-    const imageHTML = isS3Image ? `
-        <div class="w-full h-40 bg-gray-100 flex flex-col items-center justify-center">
-            <i class="fab fa-aws text-5xl text-gray-400 mb-2"></i>
-            <p class="text-xs text-gray-500 px-2 text-center truncate w-full">${s3Filename}</p>
-        </div>
-    ` : `
+    item.innerHTML = `
         <img src="${imageUrl}" alt="${result.image_name}" class="w-full h-40 object-cover" 
              onerror="this.src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjE2MCIgdmlld0JveD0iMCAwIDIwMCAxNjAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIyMDAiIGhlaWdodD0iMTYwIiBmaWxsPSIjRjNGNEY2Ii8+CjxwYXRoIGQ9Ik0xMDAgODBMMTEwIDkwSDkwTDEwMCA4MFoiIGZpbGw9IiM5Q0EzQUYiLz4KPHN2Zz4K'">
-    `;
-    
-    item.innerHTML = `
-        ${imageHTML}
         <div class="p-4">
             <div class="flex items-center justify-between mb-2">
                 <span class="bg-gradient-to-r ${scoreClass} text-white px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1">
@@ -664,14 +649,7 @@ function showResultDetails(result) {
                 
                 <div class="text-center">
                     <h4 class="font-medium text-gray-800 mb-2">Similar Image Found</h4>
-                    ${imageUrl.startsWith('/s3-image/') ? `
-                        <div class="w-full bg-gray-100 p-8 rounded-lg flex flex-col items-center justify-center">
-                            <i class="fab fa-aws text-6xl text-gray-400 mb-3"></i>
-                            <p class="text-xs text-gray-600 break-all">${imageUrl.replace('/s3-image/', '')}</p>
-                        </div>
-                    ` : `
-                        <img src="${imageUrl}" alt="${result.image_name}" class="w-full rounded-lg shadow-lg">
-                    `}
+                    <img src="${imageUrl}" alt="${result.image_name}" class="w-full rounded-lg shadow-lg">
                     <p class="text-xs text-gray-500 mt-2">${result.image_name}</p>
                 </div>
             </div>

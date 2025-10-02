@@ -895,7 +895,10 @@ async def search_similar_images(
         
         # Security: Add validated static URLs to results
         for result in results:
-            image_path = Path(result['image_path'])
+            # Don't convert S3 URLs to Path - it corrupts them (s3:// becomes s3:/)
+            image_path = result['image_path']
+            if not str(image_path).startswith('s3://'):
+                image_path = Path(image_path)
             result['static_url'] = safe_static_url(image_path)
         
         # Get current index information
@@ -1029,7 +1032,10 @@ async def search_similar_images_s3(
         
         # Security: Add validated static URLs to results
         for result in results:
-            image_path = Path(result['image_path'])
+            # Don't convert S3 URLs to Path - it corrupts them (s3:// becomes s3:/)
+            image_path = result['image_path']
+            if not str(image_path).startswith('s3://'):
+                image_path = Path(image_path)
             result['static_url'] = safe_static_url(image_path)
         
         # Get search type from metadata
@@ -1162,7 +1168,10 @@ async def find_duplicates(
                         item['static_url'] = f"/error/missing_path_{item.get('id', 'unknown')}"
                         continue
                     
-                    image_path = Path(item['image_path'])
+                    # Don't convert S3 URLs to Path - it corrupts them (s3:// becomes s3:/)
+                    image_path = item['image_path']
+                    if not str(image_path).startswith('s3://'):
+                        image_path = Path(image_path)
                     item['static_url'] = safe_static_url(image_path)
                         
                 except Exception as url_error:
