@@ -23,4 +23,8 @@
 .vscode/
 # Helm files
 *.lock
+# Local secrets (NEVER commit these!)
+values-local.yaml
+values-secrets.yaml
+*-secrets.yaml
 
