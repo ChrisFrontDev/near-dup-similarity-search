@@ -198,14 +198,19 @@ class ElasticsearchVectorStore:
         return doc_id
     
     def add_batch_features(self, 
-                          image_data: List[Tuple[str, np.ndarray, Dict[str, Any]]]) -> List[BatchResult]:
+                          image_data: List[Tuple[str, np.ndarray, Dict[str, Any]]],
+                          failure_threshold: float = 0.1) -> List[BatchResult]:
         """Add multiple image features in batch with detailed results.
         
         Args:
             image_data: List of (image_path, features, metadata) tuples
+            failure_threshold: Maximum acceptable failure rate (default: 0.1 = 10%)
             
         Returns:
             List of BatchResult objects with detailed success/failure information
+            
+        Raises:
+            VectorStorageError: If failure rate exceeds threshold
         """
         import os
         from datetime import datetime
@@ -289,6 +294,26 @@ class ElasticsearchVectorStore:
                     "success_rate": f"{(success_count/len(image_data)*100):.1f}%"
                 }
             )
+            
+            # Check failure rate and raise if exceeds threshold
+            if len(image_data) > 0:
+                failure_rate = failed_count / len(image_data)
+                
+                if failure_rate > failure_threshold:
+                    from .exceptions import VectorStorageError
+                    error_msg = (
+                        f"Batch indexing failure rate ({failure_rate:.1%}) "
+                        f"exceeded threshold ({failure_threshold:.1%}). "
+                        f"Failed: {failed_count}/{len(image_data)} documents"
+                    )
+                    logger.error(error_msg)
+                    raise VectorStorageError(error_msg, details={
+                        "total_documents": len(image_data),
+                        "failed_count": failed_count,
+                        "success_count": success_count,
+                        "failure_rate": failure_rate,
+                        "threshold": failure_threshold
+                    })
             
         except Exception as bulk_error:
             logger.error(

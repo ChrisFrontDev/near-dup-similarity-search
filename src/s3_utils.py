@@ -14,15 +14,24 @@ logger = logging.getLogger(__name__)
 # S3 client cache for reuse across requests (supports multiple regions)
 _s3_clients = {}
 
-def get_s3_client(region: Optional[str] = None, access_key: Optional[str] = None, 
-                  secret_key: Optional[str] = None):
+def get_s3_client(
+    region: Optional[str] = None, 
+    access_key: Optional[str] = None, 
+    secret_key: Optional[str] = None,
+    connect_timeout: int = 10,
+    read_timeout: int = 300,
+    max_retries: int = 3
+):
     """
-    Get or create S3 client with proper configuration.
+    Get or create S3 client with proper configuration and timeout settings.
     
     Args:
         region: AWS region (if None, uses default from settings)
         access_key: AWS access key ID (if None, uses settings)
         secret_key: AWS secret access key (if None, uses settings)
+        connect_timeout: Connection timeout in seconds (default: 10)
+        read_timeout: Read/download timeout in seconds (default: 300 = 5 min)
+        max_retries: Maximum number of retry attempts (default: 3)
         
     Returns:
         Configured boto3 S3 client
@@ -30,6 +39,11 @@ def get_s3_client(region: Optional[str] = None, access_key: Optional[str] = None
     Note:
         Credentials are passed directly to boto3, NOT via environment variables.
         This prevents credential leakage and ensures thread safety.
+        
+        Timeout Configuration:
+        - connect_timeout: How long to wait for initial connection
+        - read_timeout: How long to wait for data transfer (important for large files)
+        - max_retries: Number of retry attempts on transient failures
     """
     try:
         import boto3
@@ -45,18 +59,24 @@ def get_s3_client(region: Optional[str] = None, access_key: Optional[str] = None
         region = region or settings.aws_default_region
         access_key = access_key or settings.aws_access_key_id
         secret_key = secret_key or settings.aws_secret_access_key
+        # Try to get timeout settings from config if available
+        if hasattr(settings, 's3_download_timeout'):
+            read_timeout = settings.s3_download_timeout
+        if hasattr(settings, 's3_max_retries'):
+            max_retries = settings.s3_max_retries
     except:
         region = region or 'us-east-1'  # Fallback
     
     # Create cache key (don't include credentials in key for security)
-    cache_key = region or 'default'
+    # Include timeout params in cache key to allow different configurations
+    cache_key = f"{region or 'default'}_{connect_timeout}_{read_timeout}_{max_retries}"
     
     if cache_key not in _s3_clients:
         # Configure with timeouts and retries
         config = Config(
-            connect_timeout=10,
-            read_timeout=30,
-            retries={'max_attempts': 3, 'mode': 'standard'}
+            connect_timeout=connect_timeout,
+            read_timeout=read_timeout,
+            retries={'max_attempts': max_retries, 'mode': 'adaptive'}
         )
         
         # Create session with explicit credentials (NOT environment variables)
@@ -71,7 +91,10 @@ def get_s3_client(region: Optional[str] = None, access_key: Optional[str] = None
             "S3 client initialized",
             extra={
                 "region": region,
-                "credentials_provided": bool(access_key and secret_key)
+                "credentials_provided": bool(access_key and secret_key),
+                "connect_timeout": connect_timeout,
+                "read_timeout": read_timeout,
+                "max_retries": max_retries
             }
         )
     
@@ -152,10 +175,11 @@ def download_from_s3(
     local_path: Optional[Path] = None, 
     max_size_mb: Optional[int] = None,
     region: Optional[str] = None,
-    validate_content_type: bool = True
+    validate_content_type: bool = True,
+    timeout: int = 300
 ) -> Path:
     """
-    Download image from S3 to local temporary file.
+    Download image from S3 to local temporary file with timeout protection.
     
     Args:
         s3_url: S3 URL (e.g., s3://bucket/path/to/image.jpg or https://...)
@@ -163,6 +187,7 @@ def download_from_s3(
         max_size_mb: Maximum file size in MB (if None, uses settings default)
         region: AWS region (if None, uses settings default)
         validate_content_type: Whether to validate Content-Type from S3 metadata
+        timeout: Download timeout in seconds (default: 300 = 5 minutes)
         
     Returns:
         Path to downloaded local file
@@ -170,6 +195,7 @@ def download_from_s3(
     Raises:
         ValueError: If file is too large, invalid content type, or URL is invalid
         PermissionError: If access is denied to S3 object
+        TimeoutError: If download exceeds timeout
         Exception: If download fails
         
     Example:
@@ -203,9 +229,9 @@ def download_from_s3(
         local_path = Path(temp_file.name)
         temp_file.close()
     
-    # Download from S3 with size validation
+    # Download from S3 with size validation and timeout
     try:
-        s3_client = get_s3_client(region=region)
+        s3_client = get_s3_client(region=region, read_timeout=timeout)
         
         # Check file size and content type before downloading
         try:
