@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import shutil
+import numpy as np
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form, Request
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
@@ -502,7 +503,6 @@ async def index_image_from_s3(
                 }
         
         # Store in Elasticsearch with S3 URL as image_path
-        import numpy as np
         doc_id = search_engine.vector_store.add_image_features(
             image_path=s3_url,  # Store S3 URL, not local path!
             features=np.array(features),
@@ -533,14 +533,33 @@ async def index_image_from_s3(
     except ImportError as e:
         raise HTTPException(
             status_code=500,
-            detail=f"boto3 is required for S3 support. Install with: pip install boto3"
+            detail="boto3 is required for S3 support. Install with: pip install boto3"
         )
-    except Exception as e:
-        logger.error(
-            "Error indexing image from S3",
+    except ValueError as e:
+        # File size, invalid URL, or validation errors
+        logger.warning(
+            "S3 validation error",
             extra={"s3_url": s3_url, "error": str(e)}
         )
-        raise HTTPException(status_code=500, detail=f"Error indexing image from S3: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        # S3 access denied
+        logger.error(
+            "S3 permission denied",
+            extra={"s3_url": s3_url, "error": str(e)}
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except HTTPException:
+        raise  # Re-raise HTTPExceptions as-is
+    except Exception as e:
+        logger.error(
+            "Unexpected error indexing image from S3",
+            extra={"s3_url": s3_url, "error": str(e), "error_type": type(e).__name__}
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error indexing image from S3: {str(e)}"
+        )
     finally:
         # Clean up temporary file
         if local_temp_file and local_temp_file.exists():
