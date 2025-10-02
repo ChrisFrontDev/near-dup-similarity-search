@@ -7,11 +7,10 @@ import logging
 import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
-import shutil
 import numpy as np
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form, Request, Depends
-from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
@@ -33,6 +32,8 @@ from .exceptions import (
     FeatureExtractionError,
     VectorSearchError,
     VectorStorageError,
+    ConfigurationError,
+    ConnectionError as ConnError,
     get_http_status_code
 )
 from .health_checks import get_comprehensive_health_check
@@ -257,8 +258,6 @@ def validate_index_configuration(index_manager: ESIndexManager) -> str:
     Raises:
         ConfigurationError: If no index is configured
     """
-    from .exceptions import ConfigurationError
-    
     current_index = index_manager.current_index
     if not current_index:
         logger.error(
@@ -292,8 +291,6 @@ def validate_model_mapping(current_index: str) -> List[str]:
     Raises:
         ConfigurationError: If model mapping is missing
     """
-    from .exceptions import ConfigurationError
-    
     _mapping_manager.reload_from_file()
     
     if not _mapping_manager.has_mapping(current_index):
@@ -333,8 +330,6 @@ def verify_elasticsearch_connection(index_manager: ESIndexManager, current_index
         ConnectionError: If cannot connect to Elasticsearch
         IndexNotFoundError: If index doesn't exist
     """
-    from .exceptions import ConnectionError as ConnError, IndexNotFoundError
-    
     try:
         index_exists = index_manager.es.indices.exists(index=current_index)
     except Exception as es_error:
