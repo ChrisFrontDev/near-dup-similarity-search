@@ -557,7 +557,10 @@ function createResultItem(result) {
     const score = ((result.final_score || result.score) * 100).toFixed(1);
     const category = result.metadata?.category || 'unknown';
     
-    // Pure similarity - no extra details needed
+    // Check if this is an S3 image
+    const isS3Image = imageUrl.startsWith('/s3-image/');
+    const s3Path = isS3Image ? imageUrl.replace('/s3-image/', '') : '';
+    const s3Filename = isS3Image ? s3Path.split('/').pop() : '';
     
     // Enhanced score indicator
     let scoreClass = 'from-primary to-secondary';
@@ -572,9 +575,19 @@ function createResultItem(result) {
         scoreClass = 'from-gray-500 to-gray-600';
     }
     
-    item.innerHTML = `
+    // Build image display HTML
+    const imageHTML = isS3Image ? `
+        <div class="w-full h-40 bg-gray-100 flex flex-col items-center justify-center">
+            <i class="fab fa-aws text-5xl text-gray-400 mb-2"></i>
+            <p class="text-xs text-gray-500 px-2 text-center truncate w-full">${s3Filename}</p>
+        </div>
+    ` : `
         <img src="${imageUrl}" alt="${result.image_name}" class="w-full h-40 object-cover" 
              onerror="this.src='data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjE2MCIgdmlld0JveD0iMCAwIDIwMCAxNjAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIyMDAiIGhlaWdodD0iMTYwIiBmaWxsPSIjRjNGNEY2Ii8+CjxwYXRoIGQ9Ik0xMDAgODBMMTEwIDkwSDkwTDEwMCA4MFoiIGZpbGw9IiM5Q0EzQUYiLz4KPHN2Zz4K'">
+    `;
+    
+    item.innerHTML = `
+        ${imageHTML}
         <div class="p-4">
             <div class="flex items-center justify-between mb-2">
                 <span class="bg-gradient-to-r ${scoreClass} text-white px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1">
@@ -613,13 +626,28 @@ function showResultDetails(result) {
     // Build query image section
     let queryImageSection = '';
     if (queryImageInfo) {
-        queryImageSection = `
-            <div class="text-center">
-                <h4 class="font-medium text-gray-800 mb-2">Your Query Image</h4>
-                <img src="${queryImageInfo.url}" alt="${queryImageInfo.name}" class="w-full rounded-lg shadow-lg">
-                <p class="text-xs text-gray-500 mt-2">${queryImageInfo.name}</p>
-            </div>
-        `;
+        if (queryImageInfo.isS3) {
+            // For S3 queries, show the S3 URL instead of an image
+            queryImageSection = `
+                <div class="text-center">
+                    <h4 class="font-medium text-gray-800 mb-2">Your Query Image (S3)</h4>
+                    <div class="bg-gray-100 p-4 rounded-lg">
+                        <i class="fab fa-aws text-4xl text-gray-400 mb-2"></i>
+                        <p class="text-xs text-gray-600 break-all">${queryImageInfo.s3_url}</p>
+                        <p class="text-xs text-gray-500 mt-2">${queryImageInfo.name}</p>
+                    </div>
+                </div>
+            `;
+        } else {
+            // For file uploads, show the actual image
+            queryImageSection = `
+                <div class="text-center">
+                    <h4 class="font-medium text-gray-800 mb-2">Your Query Image</h4>
+                    <img src="${queryImageInfo.url}" alt="${queryImageInfo.name}" class="w-full rounded-lg shadow-lg">
+                    <p class="text-xs text-gray-500 mt-2">${queryImageInfo.name}</p>
+                </div>
+            `;
+        }
     }
 
     modal.innerHTML = `
@@ -636,7 +664,14 @@ function showResultDetails(result) {
                 
                 <div class="text-center">
                     <h4 class="font-medium text-gray-800 mb-2">Similar Image Found</h4>
-                    <img src="${imageUrl}" alt="${result.image_name}" class="w-full rounded-lg shadow-lg">
+                    ${imageUrl.startsWith('/s3-image/') ? `
+                        <div class="w-full bg-gray-100 p-8 rounded-lg flex flex-col items-center justify-center">
+                            <i class="fab fa-aws text-6xl text-gray-400 mb-3"></i>
+                            <p class="text-xs text-gray-600 break-all">${imageUrl.replace('/s3-image/', '')}</p>
+                        </div>
+                    ` : `
+                        <img src="${imageUrl}" alt="${result.image_name}" class="w-full rounded-lg shadow-lg">
+                    `}
                     <p class="text-xs text-gray-500 mt-2">${result.image_name}</p>
                 </div>
             </div>

@@ -126,9 +126,15 @@ def safe_static_url(image_path: Path) -> str:
         image_path: Path to the image file
         
     Returns:
-        Safe static URL or error path
+        Safe static URL, S3 marker, or error path
     """
     try:
+        # Check if it's an S3 URL
+        image_path_str = str(image_path)
+        if image_path_str.startswith('s3://'):
+            # Return special marker for S3 URLs (not directly accessible via HTTP)
+            return f"/s3-image/{image_path_str}"
+        
         # Define allowed directories (resolved to absolute paths)
         allowed_dirs = {
             'dataset': Path('dataset').resolve(),

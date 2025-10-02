@@ -1027,6 +1027,11 @@ async def search_similar_images_s3(
             category_filter=category_filter if category_filter else None
         )
         
+        # Security: Add validated static URLs to results
+        for result in results:
+            image_path = Path(result['image_path'])
+            result['static_url'] = safe_static_url(image_path)
+        
         # Get search type from metadata
         search_type = "1-to-N (ES HNSW)"
         features_used = search_engine.feature_extractor.get_model_info()['models'] if hasattr(search_engine.feature_extractor, 'get_model_info') else []
