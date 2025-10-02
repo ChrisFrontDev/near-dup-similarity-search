@@ -641,16 +641,13 @@ python tests/test_security_fixes.py
 - **[Production Summary](docs/PRODUCTION_READY_SUMMARY.md)** - Production features overview
 
 ### 🔍 Search & Duplicate Detection
-- **[1-to-N vs N-to-N Guide](docs/1_TO_N_VS_N_TO_N.md)** - Visual guide to search modes ⭐ NEW
-- **[Duplicate Detection Optimization](docs/DUPLICATE_DETECTION_OPTIMIZATION.md)** - Performance deep-dive ⚡ NEW
-- **[Duplicate Filtering Guide](docs/DUPLICATE_FILTERING_GUIDE.md)** - Time & metadata filtering 🎯 NEW
-- **[Elasticsearch Best Practices](docs/ELASTICSEARCH_BEST_PRACTICES.md)** - Official ES recommendations 📖 NEW
+- **[1-to-N vs N-to-N Guide](docs/1_TO_N_VS_N_TO_N.md)** - Visual guide to search modes ⭐
+- **[Duplicate Filtering Guide](docs/DUPLICATE_FILTERING_GUIDE.md)** - Time & metadata filtering 🎯
 
 ### 🧪 Testing & Quality
 - **[Testing Guide](tests/TESTING_GUIDE.md)** - How to run tests
 - **[Test Suite](tests/)** - All test files
-- **[Comprehensive Code Review](docs/COMPREHENSIVE_CODE_REVIEW.md)** - Full code analysis
-- **[S3 Code Review](docs/CODE_REVIEW_S3.md)** - S3 integration review
+- **[Code Review](docs/CODE_REVIEW_S3.md)** - S3 integration review
 
 ### 📋 Additional Documentation
 - **[Technical Docs Index](docs/README.md)** - Complete documentation index
