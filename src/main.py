@@ -299,13 +299,87 @@ async def get_homepage():
 
 @app.get("/health")
 async def health_check():
-    """Simple health check endpoint."""
+    """
+    Kubernetes liveness probe endpoint.
+    Fast and simple - just checks if the service is responding.
+    Returns HTTP 200 if the process can respond.
+    """
     return {"status": "healthy"}
+
+
+@app.get("/health/ready")
+async def readiness_check():
+    """
+    Kubernetes readiness probe endpoint.
+    Checks if the application can serve traffic.
+    Returns HTTP 200 if ready, HTTP 503 if not ready.
+    """
+    try:
+        # Check if critical components are initialized
+        if search_engine is None:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "reason": "search_engine_not_initialized"
+                }
+            )
+        
+        if index_manager is None:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "reason": "index_manager_not_initialized"
+                }
+            )
+        
+        # Quick Elasticsearch connectivity check
+        if hasattr(search_engine, 'vector_store') and search_engine.vector_store:
+            try:
+                if not search_engine.vector_store.es.ping():
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "status": "not_ready",
+                            "reason": "elasticsearch_unreachable"
+                        }
+                    )
+            except Exception as es_error:
+                logger.warning(f"Elasticsearch ping failed: {es_error}")
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "status": "not_ready",
+                        "reason": "elasticsearch_error",
+                        "details": str(es_error)
+                    }
+                )
+        
+        # All critical components ready
+        return JSONResponse(
+            status_code=200,
+            content={"status": "ready"}
+        )
+        
+    except Exception as e:
+        logger.exception("Readiness check failed")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "error": str(e)
+            }
+        )
 
 
 @app.get("/health/status")
 async def health_status():
-    """Comprehensive health check endpoint with performance metrics."""
+    """
+    Comprehensive health check endpoint with detailed metrics.
+    Suitable for monitoring dashboards and detailed diagnostics.
+    Returns HTTP 200 for healthy/degraded, HTTP 503 for unhealthy.
+    """
     try:
         health = get_comprehensive_health_check(
             search_engine=search_engine,
@@ -317,15 +391,40 @@ async def health_status():
         health["uses_hnsw"] = True
         health["performance_level"] = "MAXIMUM"
         
-        return health
+        # Return proper HTTP status codes for Kubernetes
+        status = health.get("status", "unknown")
+        
+        if status == "unhealthy":
+            # Cannot serve traffic - remove from service
+            return JSONResponse(
+                status_code=503,
+                content=health
+            )
+        elif status in ["healthy", "degraded"]:
+            # Can serve traffic (maybe slower if degraded)
+            return JSONResponse(
+                status_code=200,
+                content=health
+            )
+        else:
+            # Unknown state - be safe, mark as unhealthy
+            logger.warning(f"Unknown health status: {status}")
+            return JSONResponse(
+                status_code=503,
+                content=health
+            )
         
     except Exception as e:
         logger.exception("Error performing health check")
-        return {
-            "status": "error",
-            "error": str(e),
-            "timestamp": time.time()
-        }
+        # Exception means we can't determine health - mark as unhealthy
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "error",
+                "error": str(e),
+                "timestamp": time.time()
+            }
+        )
 
 
 @app.post("/upload")
